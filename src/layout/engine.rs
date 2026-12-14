@@ -864,13 +864,20 @@ impl Engine<'_> {
 
     fn scripts(
         &self,
-        _base: &MathNode,
+        base: &MathNode,
         sub: Option<&MathNode>,
         sup: Option<&MathNode>,
         style: MathStyle,
     ) -> Result<Item, Error> {
         let base_it = self.take_item()?;
-        self.attach_scripts_to_box(base_it.bx, base_it.class, sub, sup, style)
+        // `(x+1)^2` parses with the script on the whole row, but TeX hangs
+        // it on the closing `)`, a single character, so such a row keeps the
+        // character placement instead of rule 18a's baseline drops
+        let ends_in_close = matches!(
+            base,
+            MathNode::Row(items) if matches!(items.last(), Some(MathNode::Atom(_, AtomKind::Close)))
+        );
+        self.attach_scripts_to_box(base_it.bx, base_it.class, sub, sup, style, ends_in_close)
     }
 
     fn attach_scripts_to_box(
@@ -880,6 +887,7 @@ impl Engine<'_> {
         sub: Option<&MathNode>,
         sup: Option<&MathNode>,
         style: MathStyle,
+        ends_in_close: bool,
     ) -> Result<Item, Error> {
         if sub.is_none() && sup.is_none() {
             return Ok(Item { bx: base, class });
@@ -905,16 +913,27 @@ impl Engine<'_> {
         } else {
             None
         };
-        if simple_character_nucleus {
-            if let Some(sp) = &sup_laid {
-                let min_bottom = &self.script_placement.superscript_bottom_min * &s;
-                sup_shift = sup_shift.max(&(&sp.depth + &min_bottom));
-            }
-
-            if let Some(sb) = &sub_laid {
-                let max_top = &self.script_placement.subscript_top_max * &s;
-                sub_shift = sub_shift.max(&(&sb.height - &max_top).clamp_nonneg());
-            }
+        // rule 18a: a nucleus that is not a single character (a
+        // \left..\right group, a fraction, a group) hangs its scripts from
+        // its own top and bottom by the baseline drops, taken at the
+        // script's size as xetex does. a glyph wrapped in a list is still a
+        // single character. the limits of rules 18b and 18c below apply to
+        // every nucleus
+        if !simple_character_nucleus && single_glyph_id(&base).is_none() && !ends_in_close {
+            let at = self.params.scale(style.into_script());
+            sup_shift = sup_shift.max(
+                &(&base.height - &(&self.script_placement.superscript_baseline_drop_max * &at)),
+            );
+            sub_shift = sub_shift
+                .max(&(&base.depth + &(&self.script_placement.subscript_baseline_drop_min * &at)));
+        }
+        if let Some(sp) = &sup_laid {
+            let min_bottom = &self.script_placement.superscript_bottom_min * &s;
+            sup_shift = sup_shift.max(&(&sp.depth + &min_bottom));
+        }
+        if let Some(sb) = &sub_laid {
+            let max_top = &self.script_placement.subscript_top_max * &s;
+            sub_shift = sub_shift.max(&(&sb.height - &max_top).clamp_nonneg());
         }
 
         self.enforce_paired_script_constraints(
@@ -1445,7 +1464,7 @@ impl Engine<'_> {
         as_limits: bool,
     ) -> Result<Item, Error> {
         if !as_limits {
-            return self.attach_scripts_to_box(op, Some(AtomKind::Op), under, over, style);
+            return self.attach_scripts_to_box(op, Some(AtomKind::Op), under, over, style, false);
         }
         let over_b = match over {
             Some(_) => Some(self.take_box()?),
