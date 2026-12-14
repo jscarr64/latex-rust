@@ -15,7 +15,10 @@ fn fraction_width_is_derived_from_its_content() {
     let numerator = layout(&numerator_ast, &font, style.numerator()).expect("numerator layout");
     let denominator =
         layout(&denominator_ast, &font, style.denominator()).expect("denominator layout");
-    let expected_width = numerator.width.max(&denominator.width);
+    // the content between two null delimiters, \nulldelimiterspace (1.2pt)
+    // each, as TeX sets a fraction; at 10pt that is 0.12 em a side
+    let null = Dim::ratio(12, 100);
+    let expected_width = &(&numerator.width.max(&denominator.width) + &null) + &null;
 
     let ast = parse(r"\frac{1}{2}").expect("fraction");
     let fraction = layout(&ast, &font, style).expect("fraction layout");
@@ -33,7 +36,8 @@ fn fraction_width_is_derived_from_its_content() {
     let twenty_pt =
         layout_with_em_size_pt(&ast, &font, style, &Dim::from_i64(20)).expect("20 pt fraction");
 
-    assert!(ten_pt.width.eq_dim(&twenty_pt.width));
+    // the null delimiters are absolute: half the ems at twice the size
+    assert!(ten_pt.width.eq_dim(&(&twenty_pt.width + &null)));
     assert!(ten_pt.height.eq_dim(&twenty_pt.height));
     assert!(ten_pt.depth.eq_dim(&twenty_pt.depth));
 }

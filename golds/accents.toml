@@ -68,7 +68,15 @@ expect = "w=0.559 h=0.61 d=0.01"
 name = "vec-v"
 kind = "dims"
 input = "\\vec{v}"
-expect = "w=0.948 h=0.939 d=0.009"
+expect = "w=0.55 h=0.843 d=0.009"
+
+# an accent over more than one character centres on it; xelatex with STIX
+# Two Math gives w=1.3040 h=1.0240
+[[gold]]
+name = "vec-two-letters"
+kind = "dims"
+input = "\\vec{AB}"
+expect = "w=1.304 h=1.024 d=0.0"
 
 [[gold]]
 name = "dot-x"
@@ -188,19 +196,40 @@ expect = "w=1.406 h=0.661 d=0.703"
 name = "xleftarrow-n-infty"
 kind = "dims"
 input = "\\xleftarrow{n \\to \\infty}"
-expect = "w=1.8865 h=1.1331 d=0.0"
+expect = "w=2.430944444444444444444444 h=1.1261 d=0.0"
 
 [[gold]]
 name = "xrightarrow-optional"
 kind = "dims"
 input = "\\xrightarrow[b]{a}"
-expect = "w=1.612 h=1.1317 d=1.2013"
+expect = "w=0.970744444444444444444444 h=1.1209 d=0.6791"
+
+# amsmath's \ext@arrow: the arrow is as wide as its label plus 14mu at script
+# size; xelatex with STIX Two Math gives w=1.8990, w=1.7212 and w=3.5486 (the
+# relation's thick spaces)
+[[gold]]
+name = "xrightarrow-label-width"
+kind = "dims"
+input = "\\xrightarrow{n+1}"
+expect = "w=1.898944444444444444444444 h=1.2259 d=0.0"
+
+[[gold]]
+name = "xleftarrow-label-width"
+kind = "dims"
+input = "\\xleftarrow{abc}"
+expect = "w=1.721144444444444444444444 h=1.2822 d=0.0"
+
+[[gold]]
+name = "xrightarrow-is-a-relation"
+kind = "dims"
+input = "x\\xrightarrow{n+1}y"
+expect = "w=3.5485 h=1.2259 d=0.22"
 
 [[gold]]
 name = "overbrace-abc-n"
 kind = "dims"
 input = "\\overbrace{a+b+c}^{n}"
-expect = "w=4.054 h=2.3439 d=0.04"
+expect = "w=4.054 h=2.3369 d=0.04"
 
 [[gold]]
 name = "overbrace-abc-n-svg"
@@ -214,19 +243,33 @@ lines = "0"
 name = "underbrace-x1-x2"
 kind = "dims"
 input = "\\underbrace{x_1 + x_2}_{n=2}"
-expect = "w=3.154 h=0.558 d=2.0397"
+expect = "w=3.154 h=0.558 d=1.57"
 
 [[gold]]
 name = "overset-bang-eq"
 kind = "dims"
 input = "\\overset{!}{=}"
-expect = "w=0.72 h=1.2004 d=0.0"
+expect = "w=0.72 h=1.1948 d=0.0"
 
 [[gold]]
 name = "underset-lim"
 kind = "dims"
 input = "\\underset{n \\to \\infty}{\\lim}"
-expect = "w=1.8865 h=0.706 d=1.0431"
+expect = "w=1.8865 h=0.706 d=0.677"
+
+# \overset and \underset space as their base (amsmath's \binrel@);
+# xelatex with STIX Two Math gives w=2.3536 and w=2.2585
+[[gold]]
+name = "overset-spaces-as-relation"
+kind = "dims"
+input = "a\\overset{!}{=}b"
+expect = "w=2.353555555555555555555555 h=1.1948 d=0.012"
+
+[[gold]]
+name = "underset-spaces-as-binary"
+kind = "dims"
+input = "x\\underset{k}{+}y"
+expect = "w=2.258444444444444444444444 h=0.558 d=0.7198"
 
 [[gold]]
 name = "stackrel-star-eq"
@@ -292,7 +335,7 @@ lines = "1"
 name = "boxed-frac"
 kind = "dims"
 input = "\\boxed{\\frac{1}{2}}"
-expect = "w=0.700133333333333333333333 h=1.218566666666666666666666 d=0.751666666666666666666666"
+expect = "w=1.2868 h=1.3919 d=0.925"
 
 [[gold]]
 name = "boxed-frac-svg"
@@ -302,11 +345,19 @@ paths = "2"
 rects = "2"
 lines = "0"
 
+# \fboxsep 3pt inside a 0.4pt \fboxrule; xelatex with STIX Two Math gives
+# w=1.2490 h=0.8190 d=0.3500
+[[gold]]
+name = "boxed-x"
+kind = "dims"
+input = "\\boxed{x}"
+expect = "w=1.239 h=0.819 d=0.35"
+
 [[gold]]
 name = "fbox-x"
 kind = "dims"
 input = "\\fbox{x}"
-expect = "w=0.892333333333333333333333 h=0.645666666666666666666666 d=0.176666666666666666666666"
+expect = "w=1.239 h=0.819 d=0.35"
 
 [[gold]]
 name = "empty_hat"

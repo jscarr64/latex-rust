@@ -32,7 +32,7 @@ name = "aligned-frac-dims"
 kind = "dims"
 style = "display"
 input = "\\begin{aligned} \\frac{a}{b} &= c \\end{aligned}"
-expect = "w=2.244555555555555555555555 h=1.1435 d=0.6275"
+expect = "w=2.484555555555555555555555 h=1.1435 d=0.6275"
 
 [[gold]]
 name = "align-two-ast"
@@ -149,7 +149,7 @@ name = "cases-frac-dims"
 kind = "dims"
 style = "display"
 input = "\\begin{cases} \\frac{1}{2} \\\\ b \\end{cases}"
-expect = "w=1.019 h=1.84645 d=1.33045"
+expect = "w=1.1078 h=1.84645 d=1.33045"
 
 [[gold]]
 name = "array-lcr-ast"
