@@ -68,7 +68,15 @@ expect = "w=0.559 h=0.61 d=0.01"
 name = "vec-v"
 kind = "dims"
 input = "\\vec{v}"
-expect = "w=0.948 h=0.939 d=0.009"
+expect = "w=0.55 h=0.843 d=0.009"
+
+# an accent over more than one character centres on it; xelatex with STIX
+# Two Math gives w=1.3040 h=1.0240
+[[gold]]
+name = "vec-two-letters"
+kind = "dims"
+input = "\\vec{AB}"
+expect = "w=1.304 h=1.024 d=0.0"
 
 [[gold]]
 name = "dot-x"

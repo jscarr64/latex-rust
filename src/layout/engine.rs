@@ -1877,14 +1877,17 @@ impl Engine<'_> {
 
     fn accent_x_off(&self, base: &MathBox, acc: &MathBox, kind: AccentKind) -> Dim {
         let two = Dim::from_i64(2);
-        let base_att = first_glyph_id(base)
+        // a base of more than one character has no attachment point of its
+        // own, so TeX centres the accent on it rather than on the first glyph
+        let base_att = single_glyph_id(base)
             .and_then(|id| self.font.top_accent_attachment(id))
             .unwrap_or_else(|| (&base.width + &base.italic) / &two);
         let acc_att = first_glyph_id(acc)
             .and_then(|id| self.font.top_accent_attachment(id))
             .unwrap_or_else(|| &acc.width / &two);
         match kind {
-            AccentKind::Vec | AccentKind::Overrightarrow | AccentKind::Underrightarrow => {
+            // \vec sits on the attachment points like any \mathaccent
+            AccentKind::Overrightarrow | AccentKind::Underrightarrow => {
                 &base.width + &base.italic - &acc.width
             }
             AccentKind::Acute => &base_att - &acc_att + &(&acc.width / &Dim::from_i64(4)),
@@ -3229,6 +3232,8 @@ fn is_diacritic_accent(kind: AccentKind) -> bool {
             | AccentKind::Dddot
             | AccentKind::Ddddot
             | AccentKind::Ring
+            // \vec is drawn with the combining arrow, a diacritic
+            | AccentKind::Vec
     )
 }
 
@@ -3251,7 +3256,9 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
         AccentKind::Grave => &['`', '\u{0300}'],
         AccentKind::Tilde | AccentKind::WideTilde => &['˜', '\u{0303}'],
         AccentKind::Bar => &['¯', '\u{0304}'],
-        AccentKind::Vec => &['→', '\u{20D7}'],
+        // the combining arrow first: TeX's \vec is a small accent, not a
+        // full-size arrow
+        AccentKind::Vec => &['\u{20D7}', '→'],
         AccentKind::Dot => &['˙', '\u{0307}'],
         AccentKind::Ddot => &['¨', '\u{0308}'],
         AccentKind::Dddot => &['\u{20DB}'],
