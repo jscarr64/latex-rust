@@ -188,13 +188,34 @@ expect = "w=1.406 h=0.661 d=0.703"
 name = "xleftarrow-n-infty"
 kind = "dims"
 input = "\\xleftarrow{n \\to \\infty}"
-expect = "w=1.8865 h=1.1261 d=0.0"
+expect = "w=2.430944444444444444444444 h=1.1261 d=0.0"
 
 [[gold]]
 name = "xrightarrow-optional"
 kind = "dims"
 input = "\\xrightarrow[b]{a}"
-expect = "w=1.612 h=1.1219 d=0.6791"
+expect = "w=0.970744444444444444444444 h=1.1209 d=0.6791"
+
+# amsmath's \ext@arrow: the arrow is as wide as its label plus 14mu at script
+# size; xelatex with STIX Two Math gives w=1.8990, w=1.7212 and w=3.5486 (the
+# relation's thick spaces)
+[[gold]]
+name = "xrightarrow-label-width"
+kind = "dims"
+input = "\\xrightarrow{n+1}"
+expect = "w=1.898944444444444444444444 h=1.2259 d=0.0"
+
+[[gold]]
+name = "xleftarrow-label-width"
+kind = "dims"
+input = "\\xleftarrow{abc}"
+expect = "w=1.721144444444444444444444 h=1.2822 d=0.0"
+
+[[gold]]
+name = "xrightarrow-is-a-relation"
+kind = "dims"
+input = "x\\xrightarrow{n+1}y"
+expect = "w=3.5485 h=1.2259 d=0.22"
 
 [[gold]]
 name = "overbrace-abc-n"

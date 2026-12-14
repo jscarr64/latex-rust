@@ -416,15 +416,48 @@ impl Engine<'_> {
                     })
                 }
             }
-            MathNode::OverUnder(_base, over, under) => {
+            MathNode::OverUnder(base, over, under) => {
                 let mut b = self.take_box()?;
-                let mut needed = b.width.clone();
+                let mut labels = Dim::zero();
                 if let Some(_o) = over {
-                    needed = needed.max(&self.take_box()?.width);
+                    labels = labels.max(&self.take_box()?.width);
                 }
                 if let Some(_u) = under {
-                    needed = needed.max(&self.take_box()?.width);
+                    labels = labels.max(&self.take_box()?.width);
                 }
+                // \xrightarrow and \xleftarrow as amsmath's \ext@arrow sets
+                // them: the arrow as wide as the widest label plus 5mu on the
+                // tail side and 9mu on the head side at script size, each
+                // label padded 3mu on the head side, and the whole a relation
+                let arrow = match base.as_ref() {
+                    MathNode::Symbol(name) if name == "longrightarrow" => Some('→'),
+                    MathNode::Symbol(name) if name == "longleftarrow" => Some('←'),
+                    _ => None,
+                };
+                if let Some(ch) = arrow.filter(|_| over.is_some() || under.is_some()) {
+                    let mu = self.params.mu(style.into_script());
+                    let needed = &labels + &(mu.clone() * Dim::from_i64(14));
+                    b = self.arrow_fill(ch, &needed, style)?;
+                    let tail = mu * Dim::from_i64(3);
+                    let padded = |present: bool| -> Result<Option<MathBox>, Error> {
+                        if !present {
+                            return Ok(None);
+                        }
+                        let label = self.take_box()?;
+                        let pad = MathBox::kern(tail.clone());
+                        Ok(Some(MathBox::hpack(if ch == '←' {
+                            vec![pad, label]
+                        } else {
+                            vec![label, pad]
+                        })))
+                    };
+                    let over_b = padded(over.is_some())?;
+                    let under_b = padded(under.is_some())?;
+                    let mut item = self.limits_around(b, over_b, under_b, style);
+                    item.class = Some(AtomKind::Rel);
+                    return Ok(item);
+                }
+                let needed = b.width.max(&labels);
                 b = self.stretch_h(b, &needed, style)?;
                 self.attach_limits(b, over.as_deref(), under.as_deref(), style, true)
             }
@@ -1463,6 +1496,56 @@ impl Engine<'_> {
                 content: BoxContent::Overlap(kids),
             },
         }
+    }
+
+    /// an arrow `needed` wide as amsmath's \arrowfill@ draws it: a minus
+    /// at the tail, minus signs over the length, the head at the other end,
+    /// tail and head each overlapping the fill by 7mu and the fill's pieces
+    /// one another by 2mu a side; never shorter than tail and head with
+    /// their overlap
+    fn arrow_fill(&self, head: char, needed: &Dim, style: MathStyle) -> Result<MathBox, Error> {
+        let tip = self.glyph(head, style)?;
+        let bar = self.glyph('\u{2212}', style)?;
+        let mu = self.params.mu(style);
+        let seven = mu.clone() * Dim::from_i64(7);
+        let least = &(&tip.width + &bar.width) - &(seven.clone() * Dim::from_i64(2));
+        let width = needed.max(&least);
+        let height = tip.height.max(&bar.height);
+        let depth = tip.depth.max(&bar.depth);
+        let at = |x: Dim, b: &MathBox| MathBox::hpack(vec![MathBox::kern(x), b.clone()]);
+        let nine = mu.clone() * Dim::from_i64(9);
+        // where the tail and head sit, and the first and last fill bar: a
+        // fill piece is the bar with 2mu taken off each side, the fill
+        // running from 7mu inside the tail to 7mu inside the head
+        let (tip_at, tail_at, first, last) = if head == '←' {
+            let tail_at = &width - &bar.width;
+            (Dim::zero(), tail_at.clone(), &tip.width - &nine, tail_at)
+        } else {
+            let tip_at = &width - &tip.width;
+            let last = &(&tip_at + &nine) - &bar.width;
+            (tip_at, Dim::zero(), &bar.width - &nine, last)
+        };
+        let mut kids = vec![at(tail_at, &bar)];
+        let step = &bar.width - &(mu * Dim::from_i64(4));
+        // a fill shorter than its pieces' overlaps has none: the tail lies
+        // under the head
+        if first.cmp(&last).is_some_and(|o| o != Ordering::Greater) {
+            let mut x = first;
+            while x.cmp(&last).is_some_and(|o| o == Ordering::Less) {
+                kids.push(at(x.clone(), &bar));
+                x = &x + &step;
+            }
+            kids.push(at(last, &bar));
+        }
+        kids.push(at(tip_at, &tip));
+        Ok(MathBox {
+            width,
+            height,
+            depth,
+            italic: Dim::zero(),
+            shift: Dim::zero(),
+            content: BoxContent::Overlap(kids),
+        })
     }
 
     fn not_overlay(&self, base: &MathNode, b: MathBox, style: MathStyle) -> Result<Item, Error> {
