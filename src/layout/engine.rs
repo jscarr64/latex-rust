@@ -1403,9 +1403,6 @@ impl Engine<'_> {
         if !as_limits {
             return self.attach_scripts_to_box(op, Some(AtomKind::Op), under, over, style);
         }
-        let s = self.params.scale(style);
-        let op_h = op.height.clone();
-        let op_d = op.depth.clone();
         let over_b = match over {
             Some(_) => Some(self.take_box()?),
             None => None,
@@ -1414,6 +1411,20 @@ impl Engine<'_> {
             Some(_) => Some(self.take_box()?),
             None => None,
         };
+        Ok(self.limits_around(op, over_b, under_b, style))
+    }
+
+    /// `op` with `over_b` and `under_b` set as limits, centred on the widest
+    fn limits_around(
+        &self,
+        op: MathBox,
+        over_b: Option<MathBox>,
+        under_b: Option<MathBox>,
+        style: MathStyle,
+    ) -> Item {
+        let s = self.params.scale(style);
+        let op_h = op.height.clone();
+        let op_d = op.depth.clone();
         let mut width = op.width.clone();
         if let Some(ref o) = over_b {
             width = width.max(&o.width);
@@ -1424,23 +1435,24 @@ impl Engine<'_> {
         let mut height = op_h.clone();
         let mut depth = op_d.clone();
         let mut kids = vec![center_in(op, &width)];
+        // the baseline rise and drop are measured to the limit's baseline
+        // and the gaps to its ink, as attach_large_op_limits does; adding
+        // both stacked the limit about twice TeX's distance away
         if let Some(ob) = over_b {
             let gap = self.params.upper_limit_gap_min.clone() * &s;
             let rise = self.params.upper_limit_baseline_rise_min.clone() * &s;
-            let extra = gap.max(&rise);
-            height = &height + &ob.height + &ob.depth + &extra;
-            let sh = &op_h + &extra + &ob.depth;
+            let sh = &op_h + &rise.max(&(&gap + &ob.depth));
+            height = height.max(&(&sh + &ob.height));
             kids.push(center_in(ob, &width).with_shift(sh));
         }
         if let Some(ub) = under_b {
             let gap = self.params.lower_limit_gap_min.clone() * &s;
             let drop = self.params.lower_limit_baseline_drop_min.clone() * &s;
-            let extra = gap.max(&drop);
-            depth = &depth + &ub.height + &ub.depth + &extra;
-            let sh = -(&op_d + &extra + &ub.height);
-            kids.push(center_in(ub, &width).with_shift(sh));
+            let sh = &op_d + &drop.max(&(&gap + &ub.height));
+            depth = depth.max(&(&sh + &ub.depth));
+            kids.push(center_in(ub, &width).with_shift(-sh));
         }
-        Ok(Item {
+        Item {
             class: Some(AtomKind::Op),
             bx: MathBox {
                 width,
@@ -1450,7 +1462,7 @@ impl Engine<'_> {
                 shift: Dim::zero(),
                 content: BoxContent::Overlap(kids),
             },
-        })
+        }
     }
 
     fn not_overlay(&self, base: &MathNode, b: MathBox, style: MathStyle) -> Result<Item, Error> {

@@ -65,3 +65,39 @@ fn display_large_operator_uses_math_axis_and_independent_limit_constraints() {
     assert!(tree.height.eq_dim(&expected_height));
     assert!(tree.depth.eq_dim(&expected_depth));
 }
+
+#[test]
+fn limits_on_a_non_big_operator_use_the_same_constraints() {
+    let font = MathFont::stix_two_math().expect("STIX Two Math");
+    let params = MathParams::from_font(&font).expect("MATH constants");
+    let style = MathStyle::Text;
+    let scale = params.scale(style);
+
+    let ast = parse(r"\overset{!}{=}").expect("overset");
+    let tree = layout(&ast, &font, style).expect("overset layout");
+    let BoxContent::Overlap(branches) = &tree.content else {
+        panic!("overset must be an overlap");
+    };
+    let [base, upper] = branches.as_slice() else {
+        panic!("overset must contain base and upper limit");
+    };
+    let gap = &params.upper_limit_gap_min * &scale;
+    let rise = &params.upper_limit_baseline_rise_min * &scale;
+    let expected_upper_shift = &base.height + &rise.max(&(&gap + &upper.depth));
+    assert!(upper.shift.eq_dim(&expected_upper_shift));
+    assert!(tree.height.eq_dim(&(&upper.shift + &upper.height)));
+
+    let ast = parse(r"\underset{n \to \infty}{\lim}").expect("underset");
+    let tree = layout(&ast, &font, style).expect("underset layout");
+    let BoxContent::Overlap(branches) = &tree.content else {
+        panic!("underset must be an overlap");
+    };
+    let [base, lower] = branches.as_slice() else {
+        panic!("underset must contain base and lower limit");
+    };
+    let gap = &params.lower_limit_gap_min * &scale;
+    let drop = &params.lower_limit_baseline_drop_min * &scale;
+    let expected_lower_drop = &base.depth + &drop.max(&(&gap + &lower.height));
+    assert!((-lower.shift.clone()).eq_dim(&expected_lower_drop));
+    assert!(tree.depth.eq_dim(&(&expected_lower_drop + &lower.depth)));
+}
