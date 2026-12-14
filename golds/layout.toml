@@ -91,21 +91,37 @@ name = "frac-half-text"
 kind = "dims"
 style = "text"
 input = "\\frac{1}{2}"
-expect = "w=0.3668 h=1.0519 d=0.585"
+expect = "w=0.6068 h=1.0519 d=0.585"
 
 [[gold]]
 name = "frac-half-display"
 kind = "dims"
 style = "display"
 input = "\\frac{1}{2}"
-expect = "w=0.495 h=1.279 d=0.64"
+expect = "w=0.735 h=1.279 d=0.64"
 
 [[gold]]
 name = "frac-wide-num"
 kind = "dims"
 style = "text"
 input = "\\frac{a+b}{c+d}"
-expect = "w=1.3811 h=1.1072 d=0.6172"
+expect = "w=1.6211 h=1.1072 d=0.6172"
+
+# a fraction is an ordinary atom between two null delimiters; xelatex with
+# STIX Two Math gives w=1.6848 and w=2.4514
+[[gold]]
+name = "frac-between-letters"
+kind = "dims"
+style = "text"
+input = "a\\frac{1}{2}b"
+expect = "w=1.6848 h=1.0519 d=0.585"
+
+[[gold]]
+name = "frac-after-relation"
+kind = "dims"
+style = "text"
+input = "x=\\frac{1}{2}"
+expect = "w=2.451355555555555555555555 h=1.0519 d=0.585"
 
 [[gold]]
 name = "sqrt-x-text"
@@ -175,14 +191,14 @@ name = "left-frac-text"
 kind = "dims"
 style = "text"
 input = "\\left(\\frac{1}{2}\\right)"
-expect = "w=1.2208 h=1.091 d=0.585"
+expect = "w=1.4608 h=1.091 d=0.585"
 
 [[gold]]
 name = "left-frac-display"
 kind = "dims"
 style = "display"
 input = "\\left(\\frac{1}{2}\\right)"
-expect = "w=1.395 h=1.279 d=0.695"
+expect = "w=1.635 h=1.279 d=0.695"
 
 # rule 18a: scripts on a nucleus that is not a single character hang from
 # its top and bottom by the baseline drops. xelatex with STIX Two Math gives
@@ -193,21 +209,21 @@ name = "left-frac-right-sup"
 kind = "dims"
 style = "text"
 input = "\\left(\\frac{a}{b}\\right)^2"
-expect = "w=1.6871 h=1.3997 d=0.5941"
+expect = "w=1.9271 h=1.3997 d=0.5941"
 
 [[gold]]
 name = "left-frac-right-sub"
 kind = "dims"
 style = "text"
 input = "\\left(\\frac{a}{b}\\right)_2"
-expect = "w=1.6871 h=1.091 d=0.7061"
+expect = "w=1.9271 h=1.091 d=0.7061"
 
 [[gold]]
 name = "frac-sup"
 kind = "dims"
 style = "text"
 input = "\\frac{a}{b}^2"
-expect = "w=0.8331 h=1.2556 d=0.5941"
+expect = "w=1.0731 h=1.2556 d=0.5941"
 
 [[gold]]
 name = "group-sup"

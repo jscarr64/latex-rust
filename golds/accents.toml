@@ -335,7 +335,7 @@ lines = "1"
 name = "boxed-frac"
 kind = "dims"
 input = "\\boxed{\\frac{1}{2}}"
-expect = "w=1.0468 h=1.3919 d=0.925"
+expect = "w=1.2868 h=1.3919 d=0.925"
 
 [[gold]]
 name = "boxed-frac-svg"

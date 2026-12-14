@@ -755,7 +755,7 @@ impl Engine<'_> {
         let den_d = den_c.depth.clone();
         let bar = MathBox::rule(content_width.clone(), thick.clone(), Dim::zero())
             .with_shift(&axis - &half);
-        let inner = MathBox {
+        let stacked = MathBox {
             width: content_width,
             height: &num_shift + &num_h,
             depth: &den_shift + &den_d,
@@ -767,9 +767,23 @@ impl Engine<'_> {
                 den_c.with_shift(-den_shift),
             ]),
         };
+        // TeX sets a fraction between two null delimiters,
+        // \nulldelimiterspace (1.2pt) on each side
+        let null = Dim::ratio(6, 5) / &self.root_em_size_pt;
+        let height = stacked.height.clone();
+        let depth = stacked.depth.clone();
+        let mut inner = MathBox::hpack(vec![
+            MathBox::kern(null.clone()),
+            stacked,
+            MathBox::kern(null),
+        ]);
+        inner.height = height;
+        inner.depth = depth;
 
+        // latex's \frac expands to a braced group, so it spaces as an
+        // ordinary atom, not an inner one with thin spaces around it
         Ok(Item {
-            class: Some(AtomKind::Inner),
+            class: Some(AtomKind::Ord),
             bx: inner,
         })
     }
@@ -3319,8 +3333,9 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Product(_, _)
             | MathNode::Integral(_, _, _)
             | MathNode::Limit(_) => return Some(AtomKind::Op),
-            MathNode::Fraction(_, _, _)
-            | MathNode::Radical(_, _)
+            // a fraction is ordinary, as latex's braced \frac is
+            MathNode::Fraction(_, _, _) => return Some(AtomKind::Ord),
+            MathNode::Radical(_, _)
             | MathNode::Matrix(_, _, _)
             | MathNode::Substack(_)
             | MathNode::Delimited(_, _, _) => return Some(AtomKind::Inner),
