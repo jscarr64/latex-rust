@@ -335,7 +335,7 @@ lines = "1"
 name = "boxed-frac"
 kind = "dims"
 input = "\\boxed{\\frac{1}{2}}"
-expect = "w=0.700133333333333333333333 h=1.218566666666666666666666 d=0.751666666666666666666666"
+expect = "w=1.0468 h=1.3919 d=0.925"
 
 [[gold]]
 name = "boxed-frac-svg"
@@ -345,11 +345,19 @@ paths = "2"
 rects = "2"
 lines = "0"
 
+# \fboxsep 3pt inside a 0.4pt \fboxrule; xelatex with STIX Two Math gives
+# w=1.2490 h=0.8190 d=0.3500
+[[gold]]
+name = "boxed-x"
+kind = "dims"
+input = "\\boxed{x}"
+expect = "w=1.239 h=0.819 d=0.35"
+
 [[gold]]
 name = "fbox-x"
 kind = "dims"
 input = "\\fbox{x}"
-expect = "w=0.892333333333333333333333 h=0.645666666666666666666666 d=0.176666666666666666666666"
+expect = "w=1.239 h=0.819 d=0.35"
 
 [[gold]]
 name = "empty_hat"

@@ -1800,10 +1800,12 @@ impl Engine<'_> {
         })
     }
 
-    fn boxed_frame(&self, inner: MathBox, style: MathStyle) -> MathBox {
-        let pad = self.params.mu(style) * Dim::from_i64(3);
-        let thick = self.params.fraction_rule_thickness.clone() * self.params.scale(style);
-        frame_wrap(thick, None, pad_box(inner, &pad))
+    /// framed as \fbox frames it: \fboxsep (3pt) inside a \fboxrule
+    /// (0.4pt) rule, both absolute lengths
+    fn boxed_frame(&self, inner: MathBox, _style: MathStyle) -> MathBox {
+        let rule = Dim::ratio(2, 5) / &self.root_em_size_pt;
+        let pad = &self.tex_points_in_root_em(3) + &rule;
+        frame_wrap(rule, None, pad_box(inner, &pad))
     }
 
     fn bar_rule(&self, b: MathBox, under: bool, style: MathStyle) -> Result<Item, Error> {
