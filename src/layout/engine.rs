@@ -459,7 +459,18 @@ impl Engine<'_> {
                 }
                 let needed = b.width.max(&labels);
                 b = self.stretch_h(b, &needed, style)?;
-                self.attach_limits(b, over.as_deref(), under.as_deref(), style, true)
+                let mut item =
+                    self.attach_limits(b, over.as_deref(), under.as_deref(), style, true)?;
+                // \overset and \underset take their base's class, as
+                // amsmath's \binrel@ gives them; an over or under brace with
+                // limits stays an operator
+                if !matches!(
+                    base.as_ref(),
+                    MathNode::Accent(_, AccentKind::Overbrace | AccentKind::Underbrace)
+                ) {
+                    item.class = class_of(base);
+                }
+                Ok(item)
             }
             MathNode::Accent(base, kind) => self.accent(base, *kind, style),
             MathNode::CancelTo(value, expr) => self.cancelto(value, expr, style),

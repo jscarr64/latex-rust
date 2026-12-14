@@ -249,6 +249,20 @@ kind = "dims"
 input = "\\underset{n \\to \\infty}{\\lim}"
 expect = "w=1.8865 h=0.706 d=0.677"
 
+# \overset and \underset space as their base (amsmath's \binrel@);
+# xelatex with STIX Two Math gives w=2.3536 and w=2.2585
+[[gold]]
+name = "overset-spaces-as-relation"
+kind = "dims"
+input = "a\\overset{!}{=}b"
+expect = "w=2.353555555555555555555555 h=1.1948 d=0.012"
+
+[[gold]]
+name = "underset-spaces-as-binary"
+kind = "dims"
+input = "x\\underset{k}{+}y"
+expect = "w=2.258444444444444444444444 h=0.558 d=0.7198"
+
 [[gold]]
 name = "stackrel-star-eq"
 kind = "dims"
