@@ -9,7 +9,7 @@ Part of the Accumath project family — developed in conjunction with [Accumath]
 > `TextRun`; see [documents/TEXT_MODE_SPEC.md](documents/TEXT_MODE_SPEC.md)):
 > `\text{\{\ )}` and `\text{$x$}` round-trip, and `\\` or unknown commands
 > in text are typed errors. See [CHANGELOG.md](CHANGELOG.md) for each change and its
-> migration. 3.0.0 was published to crates.io on 2026-10-15; the current release is 3.0.3.
+> migration. 3.0.0 was published to crates.io on 2026-10-15; the current release is 3.1.0.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE-APACHE)
@@ -57,7 +57,7 @@ Inventory: [capabilities](documents/CAPABILITIES.md). Patches: [CONTRIBUTING.md]
 
 ```toml
 [dependencies]
-latex-rust = "3.0"
+latex-rust = "3.1"
 ```
 
 ```rust
@@ -172,9 +172,15 @@ elements (and PNG/egui meshes when those features are on). The optional
 
 ## Notes
 
-3.0.3 is the current version (3.0.0 was published 2026-10-15; 3.0.1 changed metadata only; 3.0.2 lets spacing commands such as `\,` and `\quad` count as content, so `\underline{\quad}` and spaced matrix cells render; 3.0.3 adds the `gathered` environment, array rule spacing, and ink-safe SVG metrics, with TeX-checked rule dimensions). Layout rules are the 2.1.x rules;
+3.1.0 is the current version (3.0.0 was published 2026-10-15; 3.0.1 changed metadata only; 3.0.2 lets spacing commands such as `\,` and `\quad` count as content, so `\underline{\quad}` and spaced matrix cells render; 3.0.3 adds the `gathered` environment, array rule spacing, and ink-safe SVG metrics, with TeX-checked rule dimensions; 3.1.0 corrects limits, x-arrows, `\vec`, `\boxed`/`\fbox`, compound-nucleus scripts, and fraction null-delimiter spacing against TeX). Layout rules are the 2.1.x rules;
 some parse trees change (see CHANGELOG.md). Since 2.1.1, `TealBlue` uses the upstream dvipsnames CMYK value, and `data/dvipsnames.tsv` carries its LPPL
-notice. baselogic contributed the TeX and OpenType MATH layout work in pull
+notice. Mert Köklü (justmert) contributed the TeX-checked layout corrections in
+pull request 24 (3.1.0): non-big-operator limits, amsmath x-arrows,
+`\overset`/`\underset` class, `\vec` as a combining accent, `\boxed`/`\fbox`
+framing, rule 18a scripts on compound nuclei including framed characters,
+and fraction null-delimiter spacing with `\binom`/`\genfrac` delimiters in
+place of the null ones. His commits are in the history under his name.
+baselogic contributed the TeX and OpenType MATH layout work in pull
 request 13. His commits are in the history under his name. They cover delimiter
 sizing with a physical `\delimitershortfall`, fraction width without
 null-delimiter padding, radical variant slack, large-operator limits, `ssty`

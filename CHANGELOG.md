@@ -1,11 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [3.1.0] — 2026-12-24
 
 ### Fixed
 
 Layout corrections, each checked against xelatex with unicode-math and STIX
-Two Math:
+Two Math. Credit: [Mert Köklü (justmert)](https://github.com/justmert),
+whose [pull request 24](https://github.com/jscarr64/latex-rust/pull/24)
+brought these constructs in line with TeX; his commits are in the history
+under his name.
 
 - Limits on a non-big operator (`\overset`, `\underset`, braces, `\lim`
   with limits) measure the baseline rise and drop to the limit's baseline,
