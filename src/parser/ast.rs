@@ -674,7 +674,12 @@ pub enum MathNode {
     Subscript(Box<MathNode>, Box<MathNode>),
     /// `x_{}^{}`
     SubSup(Box<MathNode>, Box<MathNode>, Box<MathNode>),
-    /// `\left ... \right`
+    /// `\left ... \right`, or a fraction with delimiters of its own.
+    ///
+    /// A [`MathNode::Fraction`] directly inside is `\binom`, `{n \choose k}`
+    /// or `\genfrac`: the delimiters replace the fraction's null delimiters,
+    /// as in TeX. `\left` and `\right` around a lone fraction keep it in a
+    /// one-item [`MathNode::Row`], since that fraction keeps its own.
     Delimited(Delimiter, Box<MathNode>, Delimiter),
     /// `\big` / `\Big` / `\bigg` / `\Bigg` (and `l`/`r`/`m` forms).
     SizedDelim(Delimiter, DelimSize, AtomKind),
@@ -1845,7 +1850,9 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
         MathNode::Subscript(base, sub) => write_scripts(out, base, Some(sub), None),
         MathNode::SubSup(base, sub, sup) => write_scripts(out, base, Some(sub), Some(sup)),
         MathNode::Delimited(open, body, close) => {
-            // `\binom` parses to this tree and costs one level less.
+            // a fraction with delimiters of its own is what `\binom` and
+            // `\genfrac` parse to; `\left` around a fraction would put it in a
+            // row and give it null delimiters
             if let (
                 Delimiter::Char('('),
                 Delimiter::Char(')'),
@@ -1853,6 +1860,16 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
             ) = (open, close, body.as_ref())
             {
                 write_cmd(out, "binom");
+                write_arg(out, n);
+                write_arg(out, d);
+            } else if let MathNode::Fraction(FracStyle::Frac, n, d) = body.as_ref() {
+                write_cmd(out, "genfrac");
+                for delim in [open, close] {
+                    out.push('{');
+                    write_delim(out, delim);
+                    out.push('}');
+                }
+                out.push_str("{}{}");
                 write_arg(out, n);
                 write_arg(out, d);
             } else {

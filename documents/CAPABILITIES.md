@@ -212,7 +212,7 @@ Font metrics are stored as exact-rational `Dim` values — no hardware float in 
 | Capability | Status | Notes |
 |---|---|---|
 | `\hat \check \breve \acute \grave` | ✅ | TeX placement, MATH attachment |
-| `\tilde \bar \vec \dot \ddot` | ✅ | `\vec` right-aligned |
+| `\tilde \bar \vec \dot \ddot` | ✅ | `\vec` is the combining arrow (U+20D7) |
 | `\dddot \ddddot \mathring` | ✅ | Combining triple/quad dots from STIX |
 | `\widehat \widetilde` | ✅ | Horizontal variants then assembly |
 | `\overline \underline` | ✅ | Rule at exact base width |
@@ -223,7 +223,7 @@ Font metrics are stored as exact-rational `Dim` values — no hardware float in 
 | `\overset \underset` | ✅ | Script-style, centered |
 | `\stackrel` | ✅ | Alias for `\overset` |
 | `\cancel \bcancel \xcancel \cancelto` | ✅ | SVG `<line>` diagonals |
-| `\boxed` / `\fbox` | ✅ | Stroked frame, 3mu pad |
+| `\boxed` / `\fbox` | ✅ | 0.4pt frame, 3pt pad (`\fboxrule`, `\fboxsep`) |
 
 ### 4.4 Text and Font Styles
 

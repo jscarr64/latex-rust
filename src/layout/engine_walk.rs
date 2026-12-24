@@ -390,6 +390,14 @@ impl Engine<'_> {
             MathNode::SubSup(base, sub, exp) => {
                 plan_scripts(style, base, Some(sub), Some(exp), &mut jobs);
             }
+            // a fraction with delimiters of its own is assembled with them
+            MathNode::Delimited(_, body, _) if matches!(**body, MathNode::Fraction(..)) => {
+                if let MathNode::Fraction(kind, num, den) = &**body {
+                    let styled = super::frac_math_style(*kind, style);
+                    jobs.push(tree(num, styled.numerator()));
+                    jobs.push(tree(den, styled.denominator()));
+                }
+            }
             MathNode::Delimited(_, body, _)
             | MathNode::Phantom(_, body)
             | MathNode::Color(_, body)

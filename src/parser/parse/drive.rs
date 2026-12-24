@@ -1147,6 +1147,15 @@ fn step_delim(
             }
             let close = parser.parse_delimiter()?;
             let open = mem::replace(open, Delimiter::Empty);
+            // a fraction straight inside Delimited is one with delimiters of
+            // its own (\binom, \genfrac). \left and \right put theirs around
+            // a fraction that keeps its null delimiters, so a lone one stays
+            // in a row
+            let body = if matches!(body, MathNode::Fraction(..)) {
+                MathNode::Row(vec![body])
+            } else {
+                body
+            };
             Ok(Step::Done(MathNode::Delimited(open, Box::new(body), close)))
         }
     }

@@ -1,5 +1,40 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+Layout corrections, each checked against xelatex with unicode-math and STIX
+Two Math:
+
+- Limits on a non-big operator (`\overset`, `\underset`, braces, `\lim`
+  with limits) measure the baseline rise and drop to the limit's baseline,
+  as large-operator limits already do. They were set about twice TeX's
+  distance away.
+- `\xrightarrow` and `\xleftarrow` follow amsmath's `\ext@arrow`: the arrow
+  is as wide as its widest label plus 14mu at script size, and the whole is
+  a relation. They kept `\longrightarrow`'s length under any label.
+- `\overset` and `\underset` take their base's class, as amsmath's
+  `\binrel@` gives them, so `a\overset{!}{=}b` spaces as a relation.
+- `\vec` is the combining arrow (U+20D7) placed on the accent attachment
+  points, not a full arrow flush right. An accent over more than one
+  character is centred on it.
+- `\boxed` and `\fbox` use `\fboxsep` (3pt) inside a `\fboxrule` (0.4pt).
+- Scripts on a nucleus that is not a single character (`\left..\right`, a
+  fraction, a group) hang from its top and bottom by the baseline drops
+  (rule 18a). A row ending in a closing delimiter, such as `(x+1)^2`, keeps
+  the script on that delimiter.
+  A framed or colour-boxed character is such a nucleus too, so
+  `\boxed{x}^2` hangs its script from the frame.
+- Fractions sit between two null delimiters (`\nulldelimiterspace`, 1.2pt)
+  and space as ordinary atoms, as LaTeX's braced `\frac` does.
+  `\binom`, `\choose` and `\genfrac` set their delimiters in place of the
+  null ones, with a null delimiter on a side left empty, and space as
+  ordinary atoms too. `\left` and `\right` around a lone fraction keep it
+  in a one-item row, so `\left(\frac{n}{k}\right)` and `\binom{n}{k}` are
+  different trees, and a bare fraction in `MathNode::Delimited` with other
+  delimiters prints as `\genfrac`.
+
 ## [3.0.3] — 2026-11-09
 
 ### Added

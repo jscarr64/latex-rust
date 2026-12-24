@@ -416,17 +416,61 @@ impl Engine<'_> {
                     })
                 }
             }
-            MathNode::OverUnder(_base, over, under) => {
+            MathNode::OverUnder(base, over, under) => {
                 let mut b = self.take_box()?;
-                let mut needed = b.width.clone();
+                let mut labels = Dim::zero();
                 if let Some(_o) = over {
-                    needed = needed.max(&self.take_box()?.width);
+                    labels = labels.max(&self.take_box()?.width);
                 }
                 if let Some(_u) = under {
-                    needed = needed.max(&self.take_box()?.width);
+                    labels = labels.max(&self.take_box()?.width);
                 }
+                // \xrightarrow and \xleftarrow as amsmath's \ext@arrow sets
+                // them: the arrow as wide as the widest label plus 5mu on the
+                // tail side and 9mu on the head side at script size, each
+                // label padded 3mu on the head side, and the whole a relation
+                let arrow = match base.as_ref() {
+                    MathNode::Symbol(name) if name == "longrightarrow" => Some('→'),
+                    MathNode::Symbol(name) if name == "longleftarrow" => Some('←'),
+                    _ => None,
+                };
+                if let Some(ch) = arrow.filter(|_| over.is_some() || under.is_some()) {
+                    let mu = self.params.mu(style.into_script());
+                    let needed = &labels + &(mu.clone() * Dim::from_i64(14));
+                    b = self.arrow_fill(ch, &needed, style)?;
+                    let tail = mu * Dim::from_i64(3);
+                    let padded = |present: bool| -> Result<Option<MathBox>, Error> {
+                        if !present {
+                            return Ok(None);
+                        }
+                        let label = self.take_box()?;
+                        let pad = MathBox::kern(tail.clone());
+                        Ok(Some(MathBox::hpack(if ch == '←' {
+                            vec![pad, label]
+                        } else {
+                            vec![label, pad]
+                        })))
+                    };
+                    let over_b = padded(over.is_some())?;
+                    let under_b = padded(under.is_some())?;
+                    let mut item = self.limits_around(b, over_b, under_b, style);
+                    item.class = Some(AtomKind::Rel);
+                    return Ok(item);
+                }
+                let needed = b.width.max(&labels);
                 b = self.stretch_h(b, &needed, style)?;
-                self.attach_limits(b, over.as_deref(), under.as_deref(), style, true)
+                let mut item =
+                    self.attach_limits(b, over.as_deref(), under.as_deref(), style, true)?;
+                // \overset and \underset take their base's class, as
+                // amsmath's \binrel@ gives them; an over or under brace with
+                // limits stays an operator
+                if !matches!(
+                    base.as_ref(),
+                    MathNode::Accent(_, AccentKind::Overbrace | AccentKind::Underbrace)
+                ) {
+                    item.class = class_of(base);
+                }
+                Ok(item)
             }
             MathNode::Accent(base, kind) => self.accent(base, *kind, style),
             MathNode::CancelTo(value, expr) => self.cancelto(value, expr, style),
@@ -681,6 +725,36 @@ impl Engine<'_> {
     }
 
     fn fraction(&self, _num: &MathNode, _den: &MathNode, style: MathStyle) -> Result<Item, Error> {
+        let stacked = self.stack_fraction(style)?;
+        // TeX sets a fraction between two null delimiters,
+        // \nulldelimiterspace (1.2pt) on each side
+        let null = self.null_delimiter_space();
+        let height = stacked.height.clone();
+        let depth = stacked.depth.clone();
+        let mut inner = MathBox::hpack(vec![
+            MathBox::kern(null.clone()),
+            stacked,
+            MathBox::kern(null),
+        ]);
+        inner.height = height;
+        inner.depth = depth;
+
+        // latex's \frac expands to a braced group, so it spaces as an
+        // ordinary atom, not an inner one with thin spaces around it
+        Ok(Item {
+            class: Some(AtomKind::Ord),
+            bx: inner,
+        })
+    }
+
+    /// \nulldelimiterspace, 1.2pt whatever the style
+    fn null_delimiter_space(&self) -> Dim {
+        Dim::ratio(6, 5) / &self.root_em_size_pt
+    }
+
+    /// numerator over denominator with the rule between them, without the
+    /// delimiters on either side
+    fn stack_fraction(&self, style: MathStyle) -> Result<MathBox, Error> {
         let num_b = self.take_box()?;
         let den_b = self.take_box()?;
         let s = self.params.scale(style);
@@ -711,7 +785,7 @@ impl Engine<'_> {
         let den_d = den_c.depth.clone();
         let bar = MathBox::rule(content_width.clone(), thick.clone(), Dim::zero())
             .with_shift(&axis - &half);
-        let inner = MathBox {
+        Ok(MathBox {
             width: content_width,
             height: &num_shift + &num_h,
             depth: &den_shift + &den_d,
@@ -722,11 +796,6 @@ impl Engine<'_> {
                 bar,
                 den_c.with_shift(-den_shift),
             ]),
-        };
-
-        Ok(Item {
-            class: Some(AtomKind::Inner),
-            bx: inner,
         })
     }
 
@@ -820,13 +889,20 @@ impl Engine<'_> {
 
     fn scripts(
         &self,
-        _base: &MathNode,
+        base: &MathNode,
         sub: Option<&MathNode>,
         sup: Option<&MathNode>,
         style: MathStyle,
     ) -> Result<Item, Error> {
         let base_it = self.take_item()?;
-        self.attach_scripts_to_box(base_it.bx, base_it.class, sub, sup, style)
+        // `(x+1)^2` parses with the script on the whole row, but TeX hangs
+        // it on the closing `)`, a single character, so such a row keeps the
+        // character placement instead of rule 18a's baseline drops
+        let ends_in_close = matches!(
+            base,
+            MathNode::Row(items) if matches!(items.last(), Some(MathNode::Atom(_, AtomKind::Close)))
+        );
+        self.attach_scripts_to_box(base_it.bx, base_it.class, sub, sup, style, ends_in_close)
     }
 
     fn attach_scripts_to_box(
@@ -836,6 +912,7 @@ impl Engine<'_> {
         sub: Option<&MathNode>,
         sup: Option<&MathNode>,
         style: MathStyle,
+        ends_in_close: bool,
     ) -> Result<Item, Error> {
         if sub.is_none() && sup.is_none() {
             return Ok(Item { bx: base, class });
@@ -861,16 +938,27 @@ impl Engine<'_> {
         } else {
             None
         };
-        if simple_character_nucleus {
-            if let Some(sp) = &sup_laid {
-                let min_bottom = &self.script_placement.superscript_bottom_min * &s;
-                sup_shift = sup_shift.max(&(&sp.depth + &min_bottom));
-            }
-
-            if let Some(sb) = &sub_laid {
-                let max_top = &self.script_placement.subscript_top_max * &s;
-                sub_shift = sub_shift.max(&(&sb.height - &max_top).clamp_nonneg());
-            }
+        // rule 18a: a nucleus that is not a single character (a
+        // \left..\right group, a fraction, a group) hangs its scripts from
+        // its own top and bottom by the baseline drops, taken at the
+        // script's size as xetex does. a glyph wrapped in a list is still a
+        // single character. the limits of rules 18b and 18c below apply to
+        // every nucleus
+        if !simple_character_nucleus && single_glyph_id(&base).is_none() && !ends_in_close {
+            let at = self.params.scale(style.into_script());
+            sup_shift = sup_shift.max(
+                &(&base.height - &(&self.script_placement.superscript_baseline_drop_max * &at)),
+            );
+            sub_shift = sub_shift
+                .max(&(&base.depth + &(&self.script_placement.subscript_baseline_drop_min * &at)));
+        }
+        if let Some(sp) = &sup_laid {
+            let min_bottom = &self.script_placement.superscript_bottom_min * &s;
+            sup_shift = sup_shift.max(&(&sp.depth + &min_bottom));
+        }
+        if let Some(sb) = &sub_laid {
+            let max_top = &self.script_placement.subscript_top_max * &s;
+            sub_shift = sub_shift.max(&(&sb.height - &max_top).clamp_nonneg());
         }
 
         self.enforce_paired_script_constraints(
@@ -971,18 +1059,40 @@ impl Engine<'_> {
     fn delimited(
         &self,
         open: &Delimiter,
-        _body: &MathNode,
+        body: &MathNode,
         close: &Delimiter,
         style: MathStyle,
     ) -> Result<Item, Error> {
-        let body_b = self.take_box()?;
+        // a fraction straight inside is \binom or \genfrac: these delimiters
+        // take the place of its null ones, and a side left empty is a null
+        // delimiter, as in TeX's \genfrac{}{)}
+        let own = match body {
+            MathNode::Fraction(kind, _, _) => Some(frac_math_style(*kind, style)),
+            _ => None,
+        };
+        let body_b = match own {
+            Some(frac_style) => self.stack_fraction(frac_style)?,
+            None => self.take_box()?,
+        };
         let s = self.params.scale(style);
         let axis = &self.params.axis_height * &s;
         let needed = self.delimiter_target(&body_b.height, &body_b.depth, &axis);
-        let left = self.center_delimiter(self.delim_box(open, &needed, style)?, &axis);
-        let right = self.center_delimiter(self.delim_box(close, &needed, style)?, &axis);
+        let side = |d: &Delimiter| -> Result<MathBox, Error> {
+            if own.is_some() && matches!(d, Delimiter::Empty) {
+                return Ok(MathBox::kern(self.null_delimiter_space()));
+            }
+            Ok(self.center_delimiter(self.delim_box(d, &needed, style)?, &axis))
+        };
+        let left = side(open)?;
+        let right = side(close)?;
+        // \binom and \genfrac are braced groups in latex, so ordinary atoms
+        let class = if own.is_some() {
+            AtomKind::Ord
+        } else {
+            AtomKind::Inner
+        };
         Ok(Item {
-            class: Some(AtomKind::Inner),
+            class: Some(class),
             bx: shifted_hpack(vec![left, body_b, right]),
         })
     }
@@ -1401,11 +1511,8 @@ impl Engine<'_> {
         as_limits: bool,
     ) -> Result<Item, Error> {
         if !as_limits {
-            return self.attach_scripts_to_box(op, Some(AtomKind::Op), under, over, style);
+            return self.attach_scripts_to_box(op, Some(AtomKind::Op), under, over, style, false);
         }
-        let s = self.params.scale(style);
-        let op_h = op.height.clone();
-        let op_d = op.depth.clone();
         let over_b = match over {
             Some(_) => Some(self.take_box()?),
             None => None,
@@ -1414,6 +1521,20 @@ impl Engine<'_> {
             Some(_) => Some(self.take_box()?),
             None => None,
         };
+        Ok(self.limits_around(op, over_b, under_b, style))
+    }
+
+    /// `op` with `over_b` and `under_b` set as limits, centred on the widest
+    fn limits_around(
+        &self,
+        op: MathBox,
+        over_b: Option<MathBox>,
+        under_b: Option<MathBox>,
+        style: MathStyle,
+    ) -> Item {
+        let s = self.params.scale(style);
+        let op_h = op.height.clone();
+        let op_d = op.depth.clone();
         let mut width = op.width.clone();
         if let Some(ref o) = over_b {
             width = width.max(&o.width);
@@ -1424,23 +1545,24 @@ impl Engine<'_> {
         let mut height = op_h.clone();
         let mut depth = op_d.clone();
         let mut kids = vec![center_in(op, &width)];
+        // the baseline rise and drop are measured to the limit's baseline
+        // and the gaps to its ink, as attach_large_op_limits does; adding
+        // both stacked the limit about twice TeX's distance away
         if let Some(ob) = over_b {
             let gap = self.params.upper_limit_gap_min.clone() * &s;
             let rise = self.params.upper_limit_baseline_rise_min.clone() * &s;
-            let extra = gap.max(&rise);
-            height = &height + &ob.height + &ob.depth + &extra;
-            let sh = &op_h + &extra + &ob.depth;
+            let sh = &op_h + &rise.max(&(&gap + &ob.depth));
+            height = height.max(&(&sh + &ob.height));
             kids.push(center_in(ob, &width).with_shift(sh));
         }
         if let Some(ub) = under_b {
             let gap = self.params.lower_limit_gap_min.clone() * &s;
             let drop = self.params.lower_limit_baseline_drop_min.clone() * &s;
-            let extra = gap.max(&drop);
-            depth = &depth + &ub.height + &ub.depth + &extra;
-            let sh = -(&op_d + &extra + &ub.height);
-            kids.push(center_in(ub, &width).with_shift(sh));
+            let sh = &op_d + &drop.max(&(&gap + &ub.height));
+            depth = depth.max(&(&sh + &ub.depth));
+            kids.push(center_in(ub, &width).with_shift(-sh));
         }
-        Ok(Item {
+        Item {
             class: Some(AtomKind::Op),
             bx: MathBox {
                 width,
@@ -1450,6 +1572,56 @@ impl Engine<'_> {
                 shift: Dim::zero(),
                 content: BoxContent::Overlap(kids),
             },
+        }
+    }
+
+    /// an arrow `needed` wide as amsmath's \arrowfill@ draws it: a minus
+    /// at the tail, minus signs over the length, the head at the other end,
+    /// tail and head each overlapping the fill by 7mu and the fill's pieces
+    /// one another by 2mu a side; never shorter than tail and head with
+    /// their overlap
+    fn arrow_fill(&self, head: char, needed: &Dim, style: MathStyle) -> Result<MathBox, Error> {
+        let tip = self.glyph(head, style)?;
+        let bar = self.glyph('\u{2212}', style)?;
+        let mu = self.params.mu(style);
+        let seven = mu.clone() * Dim::from_i64(7);
+        let least = &(&tip.width + &bar.width) - &(seven.clone() * Dim::from_i64(2));
+        let width = needed.max(&least);
+        let height = tip.height.max(&bar.height);
+        let depth = tip.depth.max(&bar.depth);
+        let at = |x: Dim, b: &MathBox| MathBox::hpack(vec![MathBox::kern(x), b.clone()]);
+        let nine = mu.clone() * Dim::from_i64(9);
+        // where the tail and head sit, and the first and last fill bar: a
+        // fill piece is the bar with 2mu taken off each side, the fill
+        // running from 7mu inside the tail to 7mu inside the head
+        let (tip_at, tail_at, first, last) = if head == '←' {
+            let tail_at = &width - &bar.width;
+            (Dim::zero(), tail_at.clone(), &tip.width - &nine, tail_at)
+        } else {
+            let tip_at = &width - &tip.width;
+            let last = &(&tip_at + &nine) - &bar.width;
+            (tip_at, Dim::zero(), &bar.width - &nine, last)
+        };
+        let mut kids = vec![at(tail_at, &bar)];
+        let step = &bar.width - &(mu * Dim::from_i64(4));
+        // a fill shorter than its pieces' overlaps has none: the tail lies
+        // under the head
+        if first.cmp(&last).is_some_and(|o| o != Ordering::Greater) {
+            let mut x = first;
+            while x.cmp(&last).is_some_and(|o| o == Ordering::Less) {
+                kids.push(at(x.clone(), &bar));
+                x = &x + &step;
+            }
+            kids.push(at(last, &bar));
+        }
+        kids.push(at(tip_at, &tip));
+        Ok(MathBox {
+            width,
+            height,
+            depth,
+            italic: Dim::zero(),
+            shift: Dim::zero(),
+            content: BoxContent::Overlap(kids),
         })
     }
 
@@ -1694,10 +1866,12 @@ impl Engine<'_> {
         })
     }
 
-    fn boxed_frame(&self, inner: MathBox, style: MathStyle) -> MathBox {
-        let pad = self.params.mu(style) * Dim::from_i64(3);
-        let thick = self.params.fraction_rule_thickness.clone() * self.params.scale(style);
-        frame_wrap(thick, None, pad_box(inner, &pad))
+    /// framed as \fbox frames it: \fboxsep (3pt) inside a \fboxrule
+    /// (0.4pt) rule, both absolute lengths
+    fn boxed_frame(&self, inner: MathBox, _style: MathStyle) -> MathBox {
+        let rule = Dim::ratio(2, 5) / &self.root_em_size_pt;
+        let pad = &self.tex_points_in_root_em(3) + &rule;
+        frame_wrap(rule, None, pad_box(inner, &pad))
     }
 
     fn bar_rule(&self, b: MathBox, under: bool, style: MathStyle) -> Result<Item, Error> {
@@ -1771,14 +1945,17 @@ impl Engine<'_> {
 
     fn accent_x_off(&self, base: &MathBox, acc: &MathBox, kind: AccentKind) -> Dim {
         let two = Dim::from_i64(2);
-        let base_att = first_glyph_id(base)
+        // a base of more than one character has no attachment point of its
+        // own, so TeX centres the accent on it rather than on the first glyph
+        let base_att = single_glyph_id(base)
             .and_then(|id| self.font.top_accent_attachment(id))
             .unwrap_or_else(|| (&base.width + &base.italic) / &two);
         let acc_att = first_glyph_id(acc)
             .and_then(|id| self.font.top_accent_attachment(id))
             .unwrap_or_else(|| &acc.width / &two);
         match kind {
-            AccentKind::Vec | AccentKind::Overrightarrow | AccentKind::Underrightarrow => {
+            // \vec sits on the attachment points like any \mathaccent
+            AccentKind::Overrightarrow | AccentKind::Underrightarrow => {
                 &base.width + &base.italic - &acc.width
             }
             AccentKind::Acute => &base_att - &acc_att + &(&acc.width / &Dim::from_i64(4)),
@@ -3008,9 +3185,9 @@ fn single_glyph_id(b: &MathBox) -> Option<u16> {
                     stack.push(child);
                 }
             }
-            BoxContent::Color(_, inner)
-            | BoxContent::BackColor(_, inner)
-            | BoxContent::Frame { inner, .. } => stack.push(inner),
+            // a framed or colour-boxed glyph is a padded box, not a character:
+            // \boxed{x}^2 places its script on the box, as TeX does
+            BoxContent::Color(_, inner) => stack.push(inner),
             _ => return None,
         }
     }
@@ -3123,6 +3300,8 @@ fn is_diacritic_accent(kind: AccentKind) -> bool {
             | AccentKind::Dddot
             | AccentKind::Ddddot
             | AccentKind::Ring
+            // \vec is drawn with the combining arrow, a diacritic
+            | AccentKind::Vec
     )
 }
 
@@ -3145,7 +3324,9 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
         AccentKind::Grave => &['`', '\u{0300}'],
         AccentKind::Tilde | AccentKind::WideTilde => &['˜', '\u{0303}'],
         AccentKind::Bar => &['¯', '\u{0304}'],
-        AccentKind::Vec => &['→', '\u{20D7}'],
+        // the combining arrow first: TeX's \vec is a small accent, not a
+        // full-size arrow
+        AccentKind::Vec => &['\u{20D7}', '→'],
         AccentKind::Dot => &['˙', '\u{0307}'],
         AccentKind::Ddot => &['¨', '\u{0308}'],
         AccentKind::Dddot => &['\u{20DB}'],
@@ -3185,8 +3366,13 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Product(_, _)
             | MathNode::Integral(_, _, _)
             | MathNode::Limit(_) => return Some(AtomKind::Op),
-            MathNode::Fraction(_, _, _)
-            | MathNode::Radical(_, _)
+            // a fraction is ordinary, as latex's braced \frac is, and so is
+            // one with delimiters of its own, as \binom and \genfrac are
+            MathNode::Fraction(_, _, _) => return Some(AtomKind::Ord),
+            MathNode::Delimited(_, body, _) if matches!(**body, MathNode::Fraction(..)) => {
+                return Some(AtomKind::Ord)
+            }
+            MathNode::Radical(_, _)
             | MathNode::Matrix(_, _, _)
             | MathNode::Substack(_)
             | MathNode::Delimited(_, _, _) => return Some(AtomKind::Inner),

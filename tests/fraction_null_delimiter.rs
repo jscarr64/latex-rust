@@ -15,7 +15,10 @@ fn fraction_width_is_derived_from_its_content() {
     let numerator = layout(&numerator_ast, &font, style.numerator()).expect("numerator layout");
     let denominator =
         layout(&denominator_ast, &font, style.denominator()).expect("denominator layout");
-    let expected_width = numerator.width.max(&denominator.width);
+    // the content between two null delimiters, \nulldelimiterspace (1.2pt)
+    // each, as TeX sets a fraction; at 10pt that is 0.12 em a side
+    let null = Dim::ratio(12, 100);
+    let expected_width = &(&numerator.width.max(&denominator.width) + &null) + &null;
 
     let ast = parse(r"\frac{1}{2}").expect("fraction");
     let fraction = layout(&ast, &font, style).expect("fraction layout");
@@ -33,7 +36,8 @@ fn fraction_width_is_derived_from_its_content() {
     let twenty_pt =
         layout_with_em_size_pt(&ast, &font, style, &Dim::from_i64(20)).expect("20 pt fraction");
 
-    assert!(ten_pt.width.eq_dim(&twenty_pt.width));
+    // the null delimiters are absolute: half the ems at twice the size
+    assert!(ten_pt.width.eq_dim(&(&twenty_pt.width + &null)));
     assert!(ten_pt.height.eq_dim(&twenty_pt.height));
     assert!(ten_pt.depth.eq_dim(&twenty_pt.depth));
 }
@@ -83,4 +87,62 @@ fn explicit_em_size_validation_and_max_depth_keep_compatible_defaults() {
     assert!(layout_with_em_size_pt(&ast, &font, MathStyle::Text, &Dim::zero(),).is_err());
 
     assert!(layout_with_em_size_pt(&ast, &font, MathStyle::Text, &Dim::ratio(1, 0),).is_err());
+}
+
+// \binom and \genfrac set their delimiters in place of the fraction's null
+// ones; \left and \right put theirs around a fraction that keeps them
+#[test]
+fn binom_has_no_null_delimiters_inside_its_parentheses() {
+    let font = MathFont::stix_two_math().expect("STIX Two Math");
+    let width = |s: &str| {
+        let ast = parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        layout(&ast, &font, MathStyle::Text)
+            .unwrap_or_else(|e| panic!("{s}: {e}"))
+            .width
+            .clone()
+    };
+    let null = Dim::ratio(12, 100);
+    let left = width(r"\left(\frac{n}{k}\right)");
+    for s in [
+        r"\binom{n}{k}",
+        r"\dbinom{n}{k}",
+        r"\tbinom{n}{k}",
+        r"{n \choose k}",
+        r"\genfrac{(}{)}{}{}{n}{k}",
+    ] {
+        let w = width(s);
+        assert!(
+            (&(&w + &null) + &null).eq_dim(&left),
+            "{s} width was {}, \\left(\\frac{{n}}{{k}}\\right) {}",
+            w.to_dec_string(),
+            left.to_dec_string()
+        );
+    }
+    // a styled \left..\right group is rebuilt, and keeps its null delimiters
+    let styled = width(r"\mathbf{\left(\frac{n}{k}\right)}");
+    let styled_binom = width(r"\mathbf{\binom{n}{k}}");
+    assert!((&(&styled_binom + &null) + &null).eq_dim(&styled));
+}
+
+#[test]
+fn fractions_with_and_without_their_own_delimiters_round_trip() {
+    for s in [
+        r"\left(\frac{n}{k}\right)",
+        r"\left[\frac{n}{k}\right]",
+        r"\left.\frac{n}{k}\right)",
+        r"\binom{n}{k}",
+        r"\genfrac{}{)}{}{}{n}{k}",
+        r"\genfrac{\langle}{\rangle}{}{}{n}{k}",
+        r"\genfrac{\{}{|}{}{}{n}{k}",
+        r"\mathbf{\left(\frac{n}{k}\right)}",
+    ] {
+        let tree = parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let printed = tree.to_latex();
+        let again = parse(&printed).unwrap_or_else(|e| panic!("{s} printed {printed:?}: {e}"));
+        assert_eq!(again, tree, "{s} printed {printed:?}");
+    }
+    assert_ne!(
+        parse(r"\left(\frac{n}{k}\right)").expect("left"),
+        parse(r"\binom{n}{k}").expect("binom")
+    );
 }
