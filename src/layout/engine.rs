@@ -3185,9 +3185,9 @@ fn single_glyph_id(b: &MathBox) -> Option<u16> {
                     stack.push(child);
                 }
             }
-            BoxContent::Color(_, inner)
-            | BoxContent::BackColor(_, inner)
-            | BoxContent::Frame { inner, .. } => stack.push(inner),
+            // a framed or colour-boxed glyph is a padded box, not a character:
+            // \boxed{x}^2 places its script on the box, as TeX does
+            BoxContent::Color(_, inner) => stack.push(inner),
             _ => return None,
         }
     }

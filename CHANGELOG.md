@@ -24,6 +24,8 @@ Two Math:
   fraction, a group) hang from its top and bottom by the baseline drops
   (rule 18a). A row ending in a closing delimiter, such as `(x+1)^2`, keeps
   the script on that delimiter.
+  A framed or colour-boxed character is such a nucleus too, so
+  `\boxed{x}^2` hangs its script from the frame.
 - Fractions sit between two null delimiters (`\nulldelimiterspace`, 1.2pt)
   and space as ordinary atoms, as LaTeX's braced `\frac` does.
   `\binom`, `\choose` and `\genfrac` set their delimiters in place of the

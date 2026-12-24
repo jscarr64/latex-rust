@@ -359,6 +359,22 @@ kind = "dims"
 input = "\\fbox{x}"
 expect = "w=1.239 h=0.819 d=0.35"
 
+# a framed character is a box, so its scripts hang from the frame by the
+# baseline drops (rule 18a). xelatex with STIX Two Math gives w=1.6658
+# h=1.1277 d=0.3500 and w=1.6553 h=0.8190 d=0.4620; the widths keep the
+# 0.01em of boxed-x above and the 0.01em plain x^2 is short of tex
+[[gold]]
+name = "boxed-x-sup"
+kind = "dims"
+input = "\\boxed{x}^2"
+expect = "w=1.6458 h=1.1277 d=0.35"
+
+[[gold]]
+name = "boxed-x-sub"
+kind = "dims"
+input = "\\boxed{x}_1"
+expect = "w=1.6353 h=0.819 d=0.462"
+
 [[gold]]
 name = "empty_hat"
 kind = "err"
