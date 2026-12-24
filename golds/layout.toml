@@ -200,6 +200,57 @@ style = "display"
 input = "\\left(\\frac{1}{2}\\right)"
 expect = "w=1.635 h=1.279 d=0.695"
 
+# \binom's parentheses take the place of the fraction's null delimiters, so
+# it is 0.24em narrower than \left(\frac{n}{k}\right) (xelatex with STIX
+# Two Math: w=1.5518). xelatex gives \binom{n}{k} w=1.2198 in text style and
+# w=1.6030 in display style: tex sizes these delimiters by \delim2 and
+# \delim1, not by the content as \left does, and sets them over no rule
+[[gold]]
+name = "binom-text"
+kind = "dims"
+style = "text"
+input = "\\binom{n}{k}"
+expect = "w=1.3118 h=1.091 d=0.5948"
+
+[[gold]]
+name = "binom-display"
+kind = "dims"
+style = "display"
+input = "\\binom{n}{k}"
+expect = "w=1.419 h=1.119 d=0.65"
+
+[[gold]]
+name = "choose-text"
+kind = "dims"
+style = "text"
+input = "{n \\choose k}"
+expect = "w=1.3118 h=1.091 d=0.5948"
+
+[[gold]]
+name = "left-frac-nk-text"
+kind = "dims"
+style = "text"
+input = "\\left(\\frac{n}{k}\\right)"
+expect = "w=1.5518 h=1.091 d=0.5948"
+
+# an ordinary atom, as latex's braced \binom is: no thin spaces beside it.
+# xelatex gives w=2.2978, the \binom difference above and no more
+[[gold]]
+name = "binom-between-letters"
+kind = "dims"
+style = "text"
+input = "a\\binom{n}{k}b"
+expect = "w=2.3898 h=1.091 d=0.5948"
+
+# an empty side of \genfrac is a null delimiter. xelatex gives w=0.9588,
+# half the \binom difference above
+[[gold]]
+name = "genfrac-null-left"
+kind = "dims"
+style = "text"
+input = "\\genfrac{}{)}{0pt}{}{n}{k}"
+expect = "w=1.0048 h=1.091 d=0.5948"
+
 # rule 18a: scripts on a nucleus that is not a single character hang from
 # its top and bottom by the baseline drops. xelatex with STIX Two Math gives
 # h=1.3997, d=0.7062, h=1.2556 and h=1.0137; `(x+1)^2` keeps the script on

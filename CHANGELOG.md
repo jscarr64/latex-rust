@@ -26,6 +26,12 @@ Two Math:
   the script on that delimiter.
 - Fractions sit between two null delimiters (`\nulldelimiterspace`, 1.2pt)
   and space as ordinary atoms, as LaTeX's braced `\frac` does.
+  `\binom`, `\choose` and `\genfrac` set their delimiters in place of the
+  null ones, with a null delimiter on a side left empty, and space as
+  ordinary atoms too. `\left` and `\right` around a lone fraction keep it
+  in a one-item row, so `\left(\frac{n}{k}\right)` and `\binom{n}{k}` are
+  different trees, and a bare fraction in `MathNode::Delimited` with other
+  delimiters prints as `\genfrac`.
 
 ## [3.0.3] — 2026-11-09
 

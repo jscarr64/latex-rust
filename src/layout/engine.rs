@@ -725,6 +725,36 @@ impl Engine<'_> {
     }
 
     fn fraction(&self, _num: &MathNode, _den: &MathNode, style: MathStyle) -> Result<Item, Error> {
+        let stacked = self.stack_fraction(style)?;
+        // TeX sets a fraction between two null delimiters,
+        // \nulldelimiterspace (1.2pt) on each side
+        let null = self.null_delimiter_space();
+        let height = stacked.height.clone();
+        let depth = stacked.depth.clone();
+        let mut inner = MathBox::hpack(vec![
+            MathBox::kern(null.clone()),
+            stacked,
+            MathBox::kern(null),
+        ]);
+        inner.height = height;
+        inner.depth = depth;
+
+        // latex's \frac expands to a braced group, so it spaces as an
+        // ordinary atom, not an inner one with thin spaces around it
+        Ok(Item {
+            class: Some(AtomKind::Ord),
+            bx: inner,
+        })
+    }
+
+    /// \nulldelimiterspace, 1.2pt whatever the style
+    fn null_delimiter_space(&self) -> Dim {
+        Dim::ratio(6, 5) / &self.root_em_size_pt
+    }
+
+    /// numerator over denominator with the rule between them, without the
+    /// delimiters on either side
+    fn stack_fraction(&self, style: MathStyle) -> Result<MathBox, Error> {
         let num_b = self.take_box()?;
         let den_b = self.take_box()?;
         let s = self.params.scale(style);
@@ -755,7 +785,7 @@ impl Engine<'_> {
         let den_d = den_c.depth.clone();
         let bar = MathBox::rule(content_width.clone(), thick.clone(), Dim::zero())
             .with_shift(&axis - &half);
-        let stacked = MathBox {
+        Ok(MathBox {
             width: content_width,
             height: &num_shift + &num_h,
             depth: &den_shift + &den_d,
@@ -766,25 +796,6 @@ impl Engine<'_> {
                 bar,
                 den_c.with_shift(-den_shift),
             ]),
-        };
-        // TeX sets a fraction between two null delimiters,
-        // \nulldelimiterspace (1.2pt) on each side
-        let null = Dim::ratio(6, 5) / &self.root_em_size_pt;
-        let height = stacked.height.clone();
-        let depth = stacked.depth.clone();
-        let mut inner = MathBox::hpack(vec![
-            MathBox::kern(null.clone()),
-            stacked,
-            MathBox::kern(null),
-        ]);
-        inner.height = height;
-        inner.depth = depth;
-
-        // latex's \frac expands to a braced group, so it spaces as an
-        // ordinary atom, not an inner one with thin spaces around it
-        Ok(Item {
-            class: Some(AtomKind::Ord),
-            bx: inner,
         })
     }
 
@@ -1048,18 +1059,40 @@ impl Engine<'_> {
     fn delimited(
         &self,
         open: &Delimiter,
-        _body: &MathNode,
+        body: &MathNode,
         close: &Delimiter,
         style: MathStyle,
     ) -> Result<Item, Error> {
-        let body_b = self.take_box()?;
+        // a fraction straight inside is \binom or \genfrac: these delimiters
+        // take the place of its null ones, and a side left empty is a null
+        // delimiter, as in TeX's \genfrac{}{)}
+        let own = match body {
+            MathNode::Fraction(kind, _, _) => Some(frac_math_style(*kind, style)),
+            _ => None,
+        };
+        let body_b = match own {
+            Some(frac_style) => self.stack_fraction(frac_style)?,
+            None => self.take_box()?,
+        };
         let s = self.params.scale(style);
         let axis = &self.params.axis_height * &s;
         let needed = self.delimiter_target(&body_b.height, &body_b.depth, &axis);
-        let left = self.center_delimiter(self.delim_box(open, &needed, style)?, &axis);
-        let right = self.center_delimiter(self.delim_box(close, &needed, style)?, &axis);
+        let side = |d: &Delimiter| -> Result<MathBox, Error> {
+            if own.is_some() && matches!(d, Delimiter::Empty) {
+                return Ok(MathBox::kern(self.null_delimiter_space()));
+            }
+            Ok(self.center_delimiter(self.delim_box(d, &needed, style)?, &axis))
+        };
+        let left = side(open)?;
+        let right = side(close)?;
+        // \binom and \genfrac are braced groups in latex, so ordinary atoms
+        let class = if own.is_some() {
+            AtomKind::Ord
+        } else {
+            AtomKind::Inner
+        };
         Ok(Item {
-            class: Some(AtomKind::Inner),
+            class: Some(class),
             bx: shifted_hpack(vec![left, body_b, right]),
         })
     }
@@ -3333,8 +3366,12 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Product(_, _)
             | MathNode::Integral(_, _, _)
             | MathNode::Limit(_) => return Some(AtomKind::Op),
-            // a fraction is ordinary, as latex's braced \frac is
+            // a fraction is ordinary, as latex's braced \frac is, and so is
+            // one with delimiters of its own, as \binom and \genfrac are
             MathNode::Fraction(_, _, _) => return Some(AtomKind::Ord),
+            MathNode::Delimited(_, body, _) if matches!(**body, MathNode::Fraction(..)) => {
+                return Some(AtomKind::Ord)
+            }
             MathNode::Radical(_, _)
             | MathNode::Matrix(_, _, _)
             | MathNode::Substack(_)

@@ -1056,7 +1056,8 @@ fn apply_text_style(node: MathNode, style: TextStyle) -> MathNode {
         Fraction(FracStyle),
         Radical(bool),
         Accent(AccentKind),
-        Delim(Delimiter, Delimiter),
+        /// the flag marks a fraction with delimiters of its own (`\binom`)
+        Delim(Delimiter, Delimiter, bool),
         Row(usize),
         Substack(usize),
     }
@@ -1229,18 +1230,19 @@ fn apply_text_style(node: MathNode, style: TextStyle) -> MathNode {
                 }
             }
             Shape::Delim => {
-                let (open, close, kids) = if let MathNode::Delimited(open, body, close) = &mut *node
-                {
-                    (
-                        std::mem::replace(open, Delimiter::Empty),
-                        std::mem::replace(close, Delimiter::Empty),
-                        vec![take_box(body)],
-                    )
-                } else {
-                    (Delimiter::Empty, Delimiter::Empty, Vec::new())
-                };
+                let (open, close, own, kids) =
+                    if let MathNode::Delimited(open, body, close) = &mut *node {
+                        (
+                            std::mem::replace(open, Delimiter::Empty),
+                            std::mem::replace(close, Delimiter::Empty),
+                            matches!(**body, MathNode::Fraction(..)),
+                            vec![take_box(body)],
+                        )
+                    } else {
+                        (Delimiter::Empty, Delimiter::Empty, false, Vec::new())
+                    };
                 Exploded::Kids {
-                    join: Join::Delim(open, close),
+                    join: Join::Delim(open, close, own),
                     kids,
                 }
             }
@@ -1295,8 +1297,15 @@ fn apply_text_style(node: MathNode, style: TextStyle) -> MathNode {
                         let body = take_styled(&mut vals);
                         MathNode::Accent(Box::new(body), kind)
                     }
-                    Join::Delim(open, close) => {
+                    Join::Delim(open, close, own) => {
                         let body = take_styled(&mut vals);
+                        // the rebuilt row of one fraction collapses to the
+                        // fraction, which would give it these delimiters
+                        let body = if !own && matches!(body, MathNode::Fraction(..)) {
+                            MathNode::Row(vec![body])
+                        } else {
+                            body
+                        };
                         MathNode::Delimited(open, Box::new(body), close)
                     }
                     Join::Row(n) => {

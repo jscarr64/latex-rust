@@ -88,3 +88,61 @@ fn explicit_em_size_validation_and_max_depth_keep_compatible_defaults() {
 
     assert!(layout_with_em_size_pt(&ast, &font, MathStyle::Text, &Dim::ratio(1, 0),).is_err());
 }
+
+// \binom and \genfrac set their delimiters in place of the fraction's null
+// ones; \left and \right put theirs around a fraction that keeps them
+#[test]
+fn binom_has_no_null_delimiters_inside_its_parentheses() {
+    let font = MathFont::stix_two_math().expect("STIX Two Math");
+    let width = |s: &str| {
+        let ast = parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        layout(&ast, &font, MathStyle::Text)
+            .unwrap_or_else(|e| panic!("{s}: {e}"))
+            .width
+            .clone()
+    };
+    let null = Dim::ratio(12, 100);
+    let left = width(r"\left(\frac{n}{k}\right)");
+    for s in [
+        r"\binom{n}{k}",
+        r"\dbinom{n}{k}",
+        r"\tbinom{n}{k}",
+        r"{n \choose k}",
+        r"\genfrac{(}{)}{}{}{n}{k}",
+    ] {
+        let w = width(s);
+        assert!(
+            (&(&w + &null) + &null).eq_dim(&left),
+            "{s} width was {}, \\left(\\frac{{n}}{{k}}\\right) {}",
+            w.to_dec_string(),
+            left.to_dec_string()
+        );
+    }
+    // a styled \left..\right group is rebuilt, and keeps its null delimiters
+    let styled = width(r"\mathbf{\left(\frac{n}{k}\right)}");
+    let styled_binom = width(r"\mathbf{\binom{n}{k}}");
+    assert!((&(&styled_binom + &null) + &null).eq_dim(&styled));
+}
+
+#[test]
+fn fractions_with_and_without_their_own_delimiters_round_trip() {
+    for s in [
+        r"\left(\frac{n}{k}\right)",
+        r"\left[\frac{n}{k}\right]",
+        r"\left.\frac{n}{k}\right)",
+        r"\binom{n}{k}",
+        r"\genfrac{}{)}{}{}{n}{k}",
+        r"\genfrac{\langle}{\rangle}{}{}{n}{k}",
+        r"\genfrac{\{}{|}{}{}{n}{k}",
+        r"\mathbf{\left(\frac{n}{k}\right)}",
+    ] {
+        let tree = parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
+        let printed = tree.to_latex();
+        let again = parse(&printed).unwrap_or_else(|e| panic!("{s} printed {printed:?}: {e}"));
+        assert_eq!(again, tree, "{s} printed {printed:?}");
+    }
+    assert_ne!(
+        parse(r"\left(\frac{n}{k}\right)").expect("left"),
+        parse(r"\binom{n}{k}").expect("binom")
+    );
+}
