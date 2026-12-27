@@ -196,3 +196,43 @@ fn atom_wrappers_and_scripts() {
     let mut st = NumberingState::default();
     assert!(layout_with_numbering(&ast, &font, MathStyle::Text, &mut st).is_ok());
 }
+
+#[test]
+fn plain_tex_fractions() {
+    for input in [
+        r"{a \atop b}",
+        r"{n \brace k}",
+        r"{n \brack k}",
+        r"{a \above 1pt b}",
+        r"{a \above 0.5em b}",
+        r"x + {a \atop b} + y",
+    ] {
+        check(input);
+    }
+    // atop has no rule box; frac does
+    let font = MathFont::stix_two_math().unwrap();
+    let dims = |s: &str| layout(&parse(s).unwrap(), &font, MathStyle::Text).unwrap();
+    fn has_rule(bx: &latex_rust::MathBox) -> bool {
+        match &bx.content {
+            latex_rust::BoxContent::Rule => bx.height.is_zero() == false,
+            latex_rust::BoxContent::HList(v)
+            | latex_rust::BoxContent::VList(v)
+            | latex_rust::BoxContent::Overlap(v) => v.iter().any(has_rule),
+            latex_rust::BoxContent::Color(_, inner)
+            | latex_rust::BoxContent::BackColor(_, inner) => has_rule(inner),
+            latex_rust::BoxContent::Frame { inner, .. } => has_rule(inner),
+            _ => false,
+        }
+    }
+    assert!(!has_rule(&dims(r"{a \atop b}")));
+    assert!(has_rule(&dims(r"\frac{a}{b}")));
+    // a thicker \above rule takes more room
+    let thin = dims(r"{a \above 0.4pt b}");
+    let thick = dims(r"{a \above 20pt b}");
+    assert!((&thick.height + &thick.depth)
+        .cmp(&(&thin.height + &thin.depth))
+        .is_some_and(|o| o == std::cmp::Ordering::Greater));
+    // outside a group the infix forms are errors, not silent parses
+    assert!(parse(r"a \atop").is_err());
+    assert!(parse(r"a \above b").is_err());
+}

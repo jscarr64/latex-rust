@@ -11,7 +11,11 @@ pub(crate) fn apply(tokens: Vec<Token>) -> Vec<Token> {
     let tokens = unwrap_delimiters(tokens);
     let tokens = font_scopes(tokens);
     let tokens = convert_infix(tokens, InfixKind::Over);
-    convert_infix(tokens, InfixKind::Choose)
+    let tokens = convert_infix(tokens, InfixKind::Choose);
+    let tokens = convert_infix(tokens, InfixKind::Atop);
+    let tokens = convert_infix(tokens, InfixKind::Brace);
+    let tokens = convert_infix(tokens, InfixKind::Brack);
+    convert_infix(tokens, InfixKind::Above)
 }
 
 /// `{ (}`, `{ )}`, `{ ( }`, `{ ) }`, `{[}` and `{]}` become the bare delimiter.
@@ -141,6 +145,10 @@ fn font_scopes(mut tokens: Vec<Token>) -> Vec<Token> {
 enum InfixKind {
     Over,
     Choose,
+    Atop,
+    Brace,
+    Brack,
+    Above,
 }
 
 impl InfixKind {
@@ -148,6 +156,10 @@ impl InfixKind {
         match self {
             Self::Over => "over",
             Self::Choose => "choose",
+            Self::Atop => "atop",
+            Self::Brace => "brace",
+            Self::Brack => "brack",
+            Self::Above => "above",
         }
     }
 
@@ -155,6 +167,10 @@ impl InfixKind {
         match self {
             Self::Over => "frac",
             Self::Choose => "binom",
+            Self::Atop => "atop",
+            Self::Brace => "brace",
+            Self::Brack => "brack",
+            Self::Above => "above",
         }
     }
 }
@@ -167,10 +183,34 @@ impl InfixKind {
 /// keeps the original tokens.
 fn convert_infix(tokens: Vec<Token>, kind: InfixKind) -> Vec<Token> {
     let mut layers = vec![Layer::base()];
-    for tok in tokens {
-        if matches!(&tok, Token::Command(name) if name == kind.name())
-            && (start_denominator(&mut layers, kind) || peel(&mut layers, kind))
-        {
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i].clone();
+        i += 1;
+        if matches!(&tok, Token::Command(name) if name == kind.name()) {
+            // `\above` carries its rule thickness between the command and
+            // the denominator: `{a \above 1pt b}`.
+            let convertible = layers.last().is_some_and(|layer| {
+                !layer.braces.is_empty() || (layer.pending.is_some() && layers.len() >= 2)
+            });
+            let extra = if kind == InfixKind::Above && convertible {
+                match scan_dim(&tokens, i) {
+                    Some((group, next)) => {
+                        i = next;
+                        group
+                    }
+                    None => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+            if start_denominator(&mut layers, kind, extra.clone()) || peel(&mut layers, kind, extra)
+            {
+                continue;
+            }
+            // No group to convert in: keep the command (and any dimension
+            // group) so the parser reports it honestly.
+            push_token(&mut layers, tok);
             continue;
         }
         if tok == Token::EndGroup && close_denominator(&mut layers) {
@@ -179,6 +219,54 @@ fn convert_infix(tokens: Vec<Token>, kind: InfixKind) -> Vec<Token> {
         push_token(&mut layers, tok);
     }
     collapse(layers)
+}
+
+/// The dimension after `\above` at `tokens[i..]`, as a `{dim}` token group
+/// and the index past it. `None` when no dimension follows.
+fn scan_dim(tokens: &[Token], mut i: usize) -> Option<(Vec<Token>, usize)> {
+    let mut dim = Vec::new();
+    while matches!(tokens.get(i), Some(Token::Space)) {
+        i += 1;
+    }
+    if matches!(tokens.get(i), Some(Token::Char('+' | '-'))) {
+        dim.push(tokens[i].clone());
+        i += 1;
+    }
+    while matches!(tokens.get(i), Some(Token::Space)) {
+        i += 1;
+    }
+    let mut has_digit = false;
+    while let Some(Token::Char(c)) = tokens.get(i) {
+        if c.is_ascii_digit() {
+            has_digit = true;
+        } else if *c != '.' {
+            break;
+        }
+        dim.push(tokens[i].clone());
+        i += 1;
+    }
+    if !has_digit {
+        return None;
+    }
+    while matches!(tokens.get(i), Some(Token::Space)) {
+        i += 1;
+    }
+    let mut unit = String::new();
+    while let Some(Token::Char(c)) = tokens.get(i) {
+        if !c.is_ascii_alphabetic() {
+            break;
+        }
+        unit.push(*c);
+        dim.push(tokens[i].clone());
+        i += 1;
+    }
+    if !matches!(unit.as_str(), "em" | "mu" | "pt" | "bp") {
+        return None;
+    }
+    let mut group = vec![Token::BeginGroup];
+    group.extend(dim);
+    group.push(Token::EndGroup);
+    Some((group, i))
 }
 
 struct Pending {
@@ -190,6 +278,8 @@ struct Pending {
 struct FracHead {
     kind: InfixKind,
     num: Vec<Token>,
+    /// For `\above`: the `{dim}` group tokens, emitted before the numerator.
+    extra: Vec<Token>,
 }
 
 impl FracHead {
@@ -202,6 +292,7 @@ impl FracHead {
 
     fn open_only(&self, out: &mut Vec<Token>) {
         out.push(Token::Command(self.kind.command().into()));
+        out.extend_from_slice(&self.extra);
         out.push(Token::BeginGroup);
         out.extend_from_slice(trim_spaces(&self.num));
         out.push(Token::EndGroup);
@@ -227,12 +318,12 @@ impl Layer {
         }
     }
 
-    fn den(kind: InfixKind, num: Vec<Token>) -> Self {
+    fn den(kind: InfixKind, num: Vec<Token>, extra: Vec<Token>) -> Self {
         Layer {
             out: vec![],
             braces: vec![],
             pending: Some(Pending {
-                head: FracHead { kind, num },
+                head: FracHead { kind, num, extra },
                 earlier: vec![],
             }),
         }
@@ -241,7 +332,7 @@ impl Layer {
 
 /// The innermost `{` before the command opens the fraction. Its body is the
 /// numerator; the rest of the group is scanned by a fresh layer.
-fn start_denominator(layers: &mut Vec<Layer>, kind: InfixKind) -> bool {
+fn start_denominator(layers: &mut Vec<Layer>, kind: InfixKind, extra: Vec<Token>) -> bool {
     let Some(layer) = layers.last_mut() else {
         return false;
     };
@@ -250,13 +341,13 @@ fn start_denominator(layers: &mut Vec<Layer>, kind: InfixKind) -> bool {
     };
     let num = layer.out.split_off(open + 1);
     layer.out.truncate(open);
-    layers.push(Layer::den(kind, num));
+    layers.push(Layer::den(kind, num, extra));
     true
 }
 
 /// A second unbraced command in the denominator: the tokens so far are the
 /// next numerator, and the previous numerator keeps only its first argument.
-fn peel(layers: &mut Vec<Layer>, kind: InfixKind) -> bool {
+fn peel(layers: &mut Vec<Layer>, kind: InfixKind, extra: Vec<Token>) -> bool {
     let ready = matches!(
         layers.last(),
         Some(layer) if layer.pending.is_some() && layer.braces.is_empty()
@@ -279,6 +370,7 @@ fn peel(layers: &mut Vec<Layer>, kind: InfixKind) -> bool {
             head: FracHead {
                 kind,
                 num: done.out,
+                extra,
             },
             earlier,
         }),
@@ -343,6 +435,7 @@ fn collapse(mut layers: Vec<Layer>) -> Vec<Token> {
                 }
                 parent.out.extend_from_slice(&pending.head.num);
                 parent.out.push(pending.head.command());
+                parent.out.extend_from_slice(&pending.head.extra);
                 parent.out.extend(done.out);
             }
             None => parent.out.extend(done.out),

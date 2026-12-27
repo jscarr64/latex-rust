@@ -346,6 +346,7 @@ impl Engine<'_> {
             }
             MathNode::Row(items) => self.row(items, style),
             MathNode::Fraction(kind, _, _) => self.fraction(kind, frac_math_style(kind, style)),
+            MathNode::Above(dim, _, _) => self.fraction_thickness(style, Some(dim.clone())),
             MathNode::Radical(deg, rad) => self.radical(deg.as_deref(), rad, style),
             MathNode::Superscript(base, exp) => self.scripts(base, None, Some(exp), style),
             MathNode::Subscript(base, sub) => self.scripts(base, Some(sub), None, style),
@@ -930,7 +931,13 @@ impl Engine<'_> {
     }
 
     fn fraction(&self, kind: &FracStyle, style: MathStyle) -> Result<Item, Error> {
-        let stacked = self.stack_fraction(style, frac_thickness(kind))?;
+        self.fraction_thickness(style, frac_thickness(kind))
+    }
+
+    /// Generalized fraction between null delimiters with an explicit rule
+    /// thickness (`\above`, or a `\genfrac` standing alone).
+    fn fraction_thickness(&self, style: MathStyle, thickness: Option<Dim>) -> Result<Item, Error> {
+        let stacked = self.stack_fraction(style, thickness)?;
         // TeX sets a fraction between two null delimiters,
         // \nulldelimiterspace (1.2pt) on each side
         let null = self.null_delimiter_space();
@@ -3684,7 +3691,7 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
 
 fn frac_math_style(kind: &FracStyle, ambient: MathStyle) -> MathStyle {
     match kind {
-        FracStyle::Frac | FracStyle::Binom => ambient,
+        FracStyle::Frac | FracStyle::Binom | FracStyle::Atop => ambient,
         FracStyle::Dfrac | FracStyle::Cfrac | FracStyle::Dbinom => MathStyle::Display,
         FracStyle::Tfrac | FracStyle::Tbinom => MathStyle::Text,
         FracStyle::Genfrac { style, .. } => match style {
@@ -3700,7 +3707,9 @@ fn frac_math_style(kind: &FracStyle, ambient: MathStyle) -> MathStyle {
 /// Rule thickness a fraction kind carries: `None` default, `Some(0)` none.
 fn frac_thickness(kind: &FracStyle) -> Option<Dim> {
     match kind {
-        FracStyle::Binom | FracStyle::Dbinom | FracStyle::Tbinom => Some(Dim::zero()),
+        FracStyle::Binom | FracStyle::Dbinom | FracStyle::Tbinom | FracStyle::Atop => {
+            Some(Dim::zero())
+        }
         FracStyle::Genfrac { thickness, .. } => thickness.clone(),
         _ => None,
     }
@@ -3719,7 +3728,7 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Limit(_) => return Some(AtomKind::Op),
             // a fraction is ordinary, as latex's braced \frac is, and so is
             // one with delimiters of its own, as \binom and \genfrac are
-            MathNode::Fraction(_, _, _) => return Some(AtomKind::Ord),
+            MathNode::Fraction(_, _, _) | MathNode::Above(_, _, _) => return Some(AtomKind::Ord),
             MathNode::Delimited(_, body, _) if matches!(**body, MathNode::Fraction(..)) => {
                 return Some(AtomKind::Ord)
             }

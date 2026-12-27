@@ -375,6 +375,10 @@ impl Engine<'_> {
                 jobs.push(tree(num, styled.numerator()));
                 jobs.push(tree(den, styled.denominator()));
             }
+            MathNode::Above(_, num, den) => {
+                jobs.push(tree(num, style.numerator()));
+                jobs.push(tree(den, style.denominator()));
+            }
             MathNode::Radical(deg, rad) => {
                 jobs.push(tree(rad, style.cramp()));
                 if let Some(deg) = deg {

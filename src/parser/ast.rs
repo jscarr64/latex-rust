@@ -676,6 +676,9 @@ pub enum FracStyle {
         /// Forced style 0..=3, or `None` for ambient.
         style: Option<u8>,
     },
+    /// `{a \atop b}` (and `\brace` / `\brack` inside delimiters).
+    /// Stacked with no rule, ambient style.
+    Atop,
 }
 
 impl FracStyle {
@@ -685,6 +688,7 @@ impl FracStyle {
             Self::Dfrac => "dfrac".into(),
             Self::Tfrac => "tfrac".into(),
             Self::Cfrac => "cfrac".into(),
+            Self::Atop => "atop".into(),
             Self::Binom => "binom".into(),
             Self::Dbinom => "dbinom".into(),
             Self::Tbinom => "tbinom".into(),
@@ -906,6 +910,9 @@ pub enum MathNode {
         /// The operator the prescripts attach to.
         body: Box<MathNode>,
     },
+    /// `{a \above 1pt b}` — a fraction with a rule of the given
+    /// thickness in em.
+    Above(Dim, Box<MathNode>, Box<MathNode>),
     /// An operator with an explicit limits mode and its scripts.
     OpLimits {
         /// `\limits` / `\displaylimits` / `\nolimits`.
@@ -951,7 +958,10 @@ fn push_opt(out: &mut Vec<MathNode>, slot: &mut Option<Box<MathNode>>) {
 impl MathNode {
     fn drain_children(&mut self, out: &mut Vec<MathNode>) {
         match self {
-            Self::Fraction(_, a, b) | Self::Superscript(a, b) | Self::Subscript(a, b) => {
+            Self::Fraction(_, a, b)
+            | Self::Above(_, a, b)
+            | Self::Superscript(a, b)
+            | Self::Subscript(a, b) => {
                 push_box(out, a);
                 push_box(out, b);
             }
@@ -1095,6 +1105,7 @@ enum Finish {
 
 enum PairKind {
     Fraction(FracStyle),
+    Above(Dim),
     Superscript,
     Subscript,
     CancelTo,
@@ -1180,6 +1191,13 @@ fn schedule_clone<'a>(
         MathNode::Fraction(style, a, b) => {
             tasks.push(CloneTask::Finish(Finish::Pair(PairKind::Fraction(
                 style.clone(),
+            ))));
+            tasks.push(CloneTask::Node(b));
+            tasks.push(CloneTask::Node(a));
+        }
+        MathNode::Above(dim, a, b) => {
+            tasks.push(CloneTask::Finish(Finish::Pair(PairKind::Above(
+                dim.clone(),
             ))));
             tasks.push(CloneTask::Node(b));
             tasks.push(CloneTask::Node(a));
@@ -1435,6 +1453,7 @@ fn finish_clone(finish: Finish, done: &mut Vec<MathNode>) {
             let a = Box::new(pop_node(done));
             done.push(match kind {
                 PairKind::Fraction(style) => MathNode::Fraction(style, a, b),
+                PairKind::Above(dim) => MathNode::Above(dim, a, b),
                 PairKind::Superscript => MathNode::Superscript(a, b),
                 PairKind::Subscript => MathNode::Subscript(a, b),
                 PairKind::CancelTo => MathNode::CancelTo(a, b),
@@ -1808,6 +1827,13 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
         MathNode::Atom(c, k) => gold_text(buf, format!("(atom {} {})", k.gold(), quote_atom(*c))),
         MathNode::Fraction(style, n, d) => {
             gold_text(buf, format!("({} ", style.gold()));
+            gold_node(buf, n);
+            gold_text(buf, " ");
+            gold_node(buf, d);
+            gold_text(buf, ")");
+        }
+        MathNode::Above(dim, n, d) => {
+            gold_text(buf, format!("(above {} ", dim_gold(dim)));
             gold_node(buf, n);
             gold_text(buf, " ");
             gold_node(buf, d);
@@ -2217,6 +2243,14 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
                 write_arg(out, den);
             }
         },
+        MathNode::Above(dim, num, den) => {
+            write_cmd(out, "above");
+            out.push('{');
+            out.push_str(&dim.to_tex_string());
+            out.push('}');
+            write_arg(out, num);
+            write_arg(out, den);
+        }
         MathNode::Radical(index, body) => {
             write_cmd(out, "sqrt");
             if let Some(index) = index {
@@ -2257,6 +2291,32 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
                     out.push('}');
                 }
                 write_genfrac_args(out, thickness, *style);
+                write_arg(out, n);
+                write_arg(out, d);
+            } else if let (
+                Delimiter::Named(open_name),
+                Delimiter::Named(close_name),
+                MathNode::Fraction(FracStyle::Atop, n, d),
+            ) = (open, close, body.as_ref())
+            {
+                if open_name == "{" && close_name == "}" {
+                    write_cmd(out, "brace");
+                    write_arg(out, n);
+                    write_arg(out, d);
+                } else {
+                    write_cmd(out, "left");
+                    write_delim(out, open);
+                    out.node(body);
+                    write_cmd(out, "right");
+                    write_delim(out, close);
+                }
+            } else if let (
+                Delimiter::Char('['),
+                Delimiter::Char(']'),
+                MathNode::Fraction(FracStyle::Atop, n, d),
+            ) = (open, close, body.as_ref())
+            {
+                write_cmd(out, "brack");
                 write_arg(out, n);
                 write_arg(out, d);
             } else if let MathNode::Fraction(FracStyle::Frac, n, d) = body.as_ref() {

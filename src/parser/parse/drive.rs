@@ -105,6 +105,14 @@ enum ScriptPhase {
     WaitSup,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+enum PlainKind {
+    Atop,
+    Brace,
+    Brack,
+    Above(Dim),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Seq {
     First,
@@ -207,6 +215,11 @@ enum Cmd {
     },
     Binom {
         style: FracStyle,
+        num: Option<Box<MathNode>>,
+        phase: Seq,
+    },
+    PlainFrac {
+        kind: PlainKind,
         num: Option<Box<MathNode>>,
         phase: Seq,
     },
@@ -1023,6 +1036,31 @@ fn step_cmd(
                 )))
             }
         },
+        Cmd::PlainFrac { kind, num, phase } => match pair(num, phase, ready)? {
+            Pair::Step(step) => Ok(step),
+            Pair::Both(n, d) => Ok(Step::Done(match kind {
+                PlainKind::Above(dim) => MathNode::Above(dim.clone(), Box::new(n), Box::new(d)),
+                PlainKind::Atop => MathNode::Fraction(FracStyle::Atop, Box::new(n), Box::new(d)),
+                PlainKind::Brace => MathNode::Delimited(
+                    Delimiter::Named("{".into()),
+                    Box::new(MathNode::Fraction(
+                        FracStyle::Atop,
+                        Box::new(n),
+                        Box::new(d),
+                    )),
+                    Delimiter::Named("}".into()),
+                ),
+                PlainKind::Brack => MathNode::Delimited(
+                    Delimiter::Char('['),
+                    Box::new(MathNode::Fraction(
+                        FracStyle::Atop,
+                        Box::new(n),
+                        Box::new(d),
+                    )),
+                    Delimiter::Char(']'),
+                ),
+            })),
+        },
         Cmd::Genfrac {
             left,
             right,
@@ -1616,6 +1654,29 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "end" => Err(ParseError::Malformed("unexpected \\end".into())),
         "over" => Err(ParseError::Malformed("\\over outside a group".into())),
         "choose" => Err(ParseError::Malformed("\\choose outside a group".into())),
+        "atop" => Ok(Classified::Cmd(Cmd::PlainFrac {
+            kind: PlainKind::Atop,
+            num: None,
+            phase: Seq::First,
+        })),
+        "brace" => Ok(Classified::Cmd(Cmd::PlainFrac {
+            kind: PlainKind::Brace,
+            num: None,
+            phase: Seq::First,
+        })),
+        "brack" => Ok(Classified::Cmd(Cmd::PlainFrac {
+            kind: PlainKind::Brack,
+            num: None,
+            phase: Seq::First,
+        })),
+        "above" => {
+            let dim = parse_tex_dim(&parser.collect_group_text()?)?;
+            Ok(Classified::Cmd(Cmd::PlainFrac {
+                kind: PlainKind::Above(dim),
+                num: None,
+                phase: Seq::First,
+            }))
+        }
         "hat" => accent(AccentKind::Hat),
         "check" => accent(AccentKind::Check),
         "breve" => accent(AccentKind::Breve),

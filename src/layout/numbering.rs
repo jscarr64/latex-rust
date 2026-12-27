@@ -191,6 +191,7 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
             }
         }
         MathNode::Fraction(_, a, b)
+        | MathNode::Above(_, a, b)
         | MathNode::Superscript(a, b)
         | MathNode::Subscript(a, b)
         | MathNode::CancelTo(a, b) => {
