@@ -45,6 +45,7 @@ impl AtomKind {
 
 /// Accent or decoration applied to a nucleus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AccentKind {
     /// `\hat`
     Hat,
@@ -174,6 +175,7 @@ impl AccentKind {
 
 /// Font / text style for a run of characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextStyle {
     /// `\mathrm`
     Rm,
@@ -361,6 +363,7 @@ impl TextRun {
 
 /// Horizontal skip.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SpaceKind {
     /// `\,`
     Thin,
@@ -386,6 +389,7 @@ pub enum SpaceKind {
 
 /// Matrix / alignment environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MatrixStyle {
     /// `{matrix}`
     Matrix,
@@ -635,6 +639,7 @@ pub enum EqNumber {
 
 /// One row of a matrix / alignment environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EnvRow {
     /// Alignment cells (`&`-separated).
     Cells {
