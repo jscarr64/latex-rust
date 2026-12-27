@@ -45,6 +45,7 @@ struct AlignWalk<'a> {
     rows: &'a [EnvRow],
     style: MathStyle,
     numbered: bool,
+    eqnarray: bool,
     depth: usize,
     index: usize,
     /// `0` schedules the current row. `1` consumes that row's boxes.
@@ -232,11 +233,19 @@ impl Engine<'_> {
         } else {
             style
         };
-        let numbered = match ms {
-            MatrixStyle::Align => true,
-            MatrixStyle::Split => false,
-            MatrixStyle::Aligned if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) => {
-                false
+        // Starred forms take the numbered path too: the numbering pass
+        // gives them no auto number, only an explicit \tag.
+        let (numbered, eqnarray) = match ms {
+            MatrixStyle::Align
+            | MatrixStyle::AlignStar
+            | MatrixStyle::Alignat
+            | MatrixStyle::AlignatStar => (true, false),
+            MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => (true, true),
+            MatrixStyle::Split => (false, false),
+            MatrixStyle::Aligned | MatrixStyle::Alignedat
+                if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) =>
+            {
+                (false, false)
             }
             _ => return None,
         };
@@ -244,6 +253,7 @@ impl Engine<'_> {
             rows,
             style: body,
             numbered,
+            eqnarray,
             depth,
             index: 0,
             phase: 0,
@@ -270,6 +280,7 @@ impl Engine<'_> {
                     walk.ncols,
                     walk.style,
                     walk.numbered,
+                    walk.eqnarray,
                 )?);
                 return Ok(());
             }
@@ -513,8 +524,14 @@ impl Engine<'_> {
             style
         };
         match ms {
-            MatrixStyle::Align | MatrixStyle::Split => Ok(()),
-            MatrixStyle::Aligned => {
+            MatrixStyle::Align
+            | MatrixStyle::AlignStar
+            | MatrixStyle::Alignat
+            | MatrixStyle::AlignatStar
+            | MatrixStyle::Eqnarray
+            | MatrixStyle::EqnarrayStar
+            | MatrixStyle::Split => Ok(()),
+            MatrixStyle::Aligned | MatrixStyle::Alignedat => {
                 if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
                     return Ok(());
                 }
@@ -536,7 +553,7 @@ impl Engine<'_> {
                 }
                 Ok(())
             }
-            MatrixStyle::Gather | MatrixStyle::Gathered => {
+            MatrixStyle::Gather | MatrixStyle::GatherStar | MatrixStyle::Gathered => {
                 for row in rows {
                     match row {
                         EnvRow::Hline => {}
@@ -556,7 +573,7 @@ impl Engine<'_> {
                 }
                 Ok(())
             }
-            MatrixStyle::Multline => {
+            MatrixStyle::Multline | MatrixStyle::MultlineStar => {
                 if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
                     return Ok(());
                 }
@@ -567,7 +584,7 @@ impl Engine<'_> {
                 }
                 Ok(())
             }
-            MatrixStyle::Equation => {
+            MatrixStyle::Equation | MatrixStyle::EquationStar => {
                 if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
                     return Ok(());
                 }

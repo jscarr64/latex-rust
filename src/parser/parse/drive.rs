@@ -1587,6 +1587,28 @@ fn push_row(st: &mut BeginState) {
 
 fn finish_begin(parser: &mut super::Parser, st: &mut BeginState) -> Result<Step, ParseError> {
     parser.expect_end(&st.name)?;
+    // Declared column budgets are checked against the rows as written:
+    // amsmath errors when a row has more alignment columns than declared.
+    let max_cells = match st.style {
+        MatrixStyle::Alignat | MatrixStyle::AlignatStar | MatrixStyle::Alignedat => {
+            Some(st.colspec.len().saturating_mul(2))
+        }
+        MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => Some(3),
+        _ => None,
+    };
+    if let Some(max) = max_cells {
+        for row in &st.rows {
+            if let EnvRow::Cells { cells, .. } = row {
+                if cells.len() > max {
+                    return Err(ParseError::Malformed(format!(
+                        "too many columns in {} ({} > {max})",
+                        st.name,
+                        cells.len()
+                    )));
+                }
+            }
+        }
+    }
     if matches!(st.style, MatrixStyle::Cases) {
         parser.cases_depth = parser.cases_depth.saturating_sub(1);
     }
@@ -2216,12 +2238,6 @@ fn start_xarrow(parser: &mut super::Parser, arrow: &str) -> Result<Classified, P
 
 fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
     let name = parser.collect_group_text()?;
-    let colspec = if name == "array" {
-        let preamble = parser.collect_group_text()?;
-        parse_colspec(&preamble)?
-    } else {
-        Vec::new()
-    };
     let style = match name.as_str() {
         "matrix" => MatrixStyle::Matrix,
         "pmatrix" => MatrixStyle::Pmatrix,
@@ -2238,9 +2254,39 @@ fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
         "multline" => MatrixStyle::Multline,
         "equation" => MatrixStyle::Equation,
         "split" => MatrixStyle::Split,
+        "align*" => MatrixStyle::AlignStar,
+        "equation*" => MatrixStyle::EquationStar,
+        "gather*" => MatrixStyle::GatherStar,
+        "multline*" => MatrixStyle::MultlineStar,
+        "alignat" => MatrixStyle::Alignat,
+        "alignat*" => MatrixStyle::AlignatStar,
+        "alignedat" => MatrixStyle::Alignedat,
+        "eqnarray" => MatrixStyle::Eqnarray,
+        "eqnarray*" => MatrixStyle::EqnarrayStar,
         other => {
             return Err(ParseError::Unsupported(format!("environment {other}")));
         }
+    };
+    let colspec = match style {
+        MatrixStyle::Array => {
+            let preamble = parser.collect_group_text()?;
+            parse_colspec(&preamble)?
+        }
+        // `{n}` declares n alignment pairs; the count rides in the
+        // colspec length (see MatrixStyle::Alignat).
+        MatrixStyle::Alignat | MatrixStyle::AlignatStar | MatrixStyle::Alignedat => {
+            let arg = parser.collect_group_text()?;
+            let pairs: usize = arg.trim().parse().map_err(|_| {
+                ParseError::Malformed(format!("{name} pair count `{arg}` is not a number"))
+            })?;
+            if pairs == 0 {
+                return Err(ParseError::Malformed(format!(
+                    "{name} pair count must be at least 1"
+                )));
+            }
+            vec![ColSpec::Center; pairs]
+        }
+        _ => Vec::new(),
     };
     if matches!(style, MatrixStyle::Cases) {
         parser.cases_depth = parser.cases_depth.saturating_add(1);

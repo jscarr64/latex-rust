@@ -2399,13 +2399,25 @@ impl Engine<'_> {
             style
         };
         match style_m {
-            MatrixStyle::Align => self.align_env(rows, body_style, true),
-            MatrixStyle::Aligned => self.amsmath_aligned(rows, body_style),
-            MatrixStyle::Split => self.align_env(rows, body_style, false),
-            MatrixStyle::Gather => self.gather_env(rows, body_style),
+            // Starred forms share the numbered layout; the numbering pass
+            // assigns them no auto number (a \tag still shows).
+            MatrixStyle::Align
+            | MatrixStyle::AlignStar
+            | MatrixStyle::Alignat
+            | MatrixStyle::AlignatStar => self.align_env(rows, body_style, true, false),
+            MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => {
+                self.align_env(rows, body_style, true, true)
+            }
+            MatrixStyle::Aligned | MatrixStyle::Alignedat => self.amsmath_aligned(rows, body_style),
+            MatrixStyle::Split => self.align_env(rows, body_style, false, false),
+            MatrixStyle::Gather | MatrixStyle::GatherStar => self.gather_env(rows, body_style),
             MatrixStyle::Gathered => self.gathered_env(rows, body_style),
-            MatrixStyle::Multline => self.multline_env(rows, body_style),
-            MatrixStyle::Equation => self.equation_env(rows, body_style),
+            MatrixStyle::Multline | MatrixStyle::MultlineStar => {
+                self.multline_env(rows, body_style)
+            }
+            MatrixStyle::Equation | MatrixStyle::EquationStar => {
+                self.equation_env(rows, body_style)
+            }
             MatrixStyle::Array => self.array_env(spec, rows, body_style),
             MatrixStyle::Cases => self.cases_env(rows, body_style),
             _ => self.centered_matrix(style_m, rows, body_style),
@@ -2481,7 +2493,7 @@ impl Engine<'_> {
 
     fn amsmath_aligned(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
         if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
-            return self.align_env(rows, style, false);
+            return self.align_env(rows, style, false, false);
         }
 
         let mut cells = Vec::with_capacity(rows.len());
@@ -2704,7 +2716,13 @@ impl Engine<'_> {
         Ok(shifted_hpack(children))
     }
 
-    fn align_env(&self, rows: &[EnvRow], style: MathStyle, numbered: bool) -> Result<Item, Error> {
+    fn align_env(
+        &self,
+        rows: &[EnvRow],
+        style: MathStyle,
+        numbered: bool,
+        eqnarray: bool,
+    ) -> Result<Item, Error> {
         let mut math_rows: Vec<Vec<MathBox>> = Vec::new();
         let mut nums: Vec<Option<MathBox>> = Vec::new();
         let mut extras: Vec<RowKind> = Vec::new();
@@ -2734,7 +2752,7 @@ impl Engine<'_> {
                 }
             }
         }
-        self.finish_align(math_rows, nums, extras, ncols, style, numbered)
+        self.finish_align(math_rows, nums, extras, ncols, style, numbered, eqnarray)
     }
 
     fn finish_align(
@@ -2745,6 +2763,7 @@ impl Engine<'_> {
         ncols: usize,
         style: MathStyle,
         numbered: bool,
+        eqnarray: bool,
     ) -> Result<Item, Error> {
         let mut col_w = vec![Dim::zero(); ncols];
         for row in &math_rows {
@@ -2760,7 +2779,7 @@ impl Engine<'_> {
             match extra {
                 RowKind::Hline => {
                     return Err(Error::Unsupported {
-                        what: "hline in align".into(),
+                        what: "hline in alignment environment".into(),
                     });
                 }
                 RowKind::Intertext(t) => {
@@ -2776,15 +2795,30 @@ impl Engine<'_> {
                     let mut parts = Vec::new();
                     let row = pad_row(math_rows[mi].clone(), ncols);
                     for (j, cell) in row.into_iter().enumerate() {
-                        if j > 0 && j % 2 == 0 {
-                            parts.push(MathBox::kern(pair_sep.clone()));
-                        }
-                        let align = if j % 2 == 0 {
-                            ColSpec::Right
+                        if eqnarray {
+                            // eqnarray is one rcl triple: right, centred
+                            // relation, left, with the pair separation
+                            // around the relation column.
+                            if j > 0 {
+                                parts.push(MathBox::kern(pair_sep.clone()));
+                            }
+                            let align = match j % 3 {
+                                0 => ColSpec::Right,
+                                1 => ColSpec::Center,
+                                _ => ColSpec::Left,
+                            };
+                            parts.push(align_in(cell, &col_w[j], align));
                         } else {
-                            ColSpec::Left
-                        };
-                        parts.push(align_in(cell, &col_w[j], align));
+                            if j > 0 && j % 2 == 0 {
+                                parts.push(MathBox::kern(pair_sep.clone()));
+                            }
+                            let align = if j % 2 == 0 {
+                                ColSpec::Right
+                            } else {
+                                ColSpec::Left
+                            };
+                            parts.push(align_in(cell, &col_w[j], align));
+                        }
                     }
                     let mut body = MathBox::hpack(parts);
                     if numbered {

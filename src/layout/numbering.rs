@@ -276,7 +276,44 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
 }
 
 fn number_matrix(style: MatrixStyle, rows: &[EnvRow], st: &mut NumberingState) {
-    if style.numbers_rows() {
+    if style.numbers_tags_only() {
+        // Starred display environment: no auto numbers, but layout still
+        // consumes one assignment per row (or one for equation*/multline*),
+        // and a \tag still shows and binds its labels.
+        if matches!(style, MatrixStyle::EquationStar | MatrixStyle::MultlineStar) {
+            let mut display = None;
+            let mut labels = Vec::new();
+            for row in rows {
+                if let EnvRow::Cells {
+                    number, labels: l, ..
+                } = row
+                {
+                    if matches!(number, EqNumber::Tag { .. }) {
+                        display = assign(number, st);
+                    }
+                    labels.extend(l.iter().cloned());
+                }
+            }
+            if let Some(d) = &display {
+                st.bind(&labels, d);
+            }
+            st.assigned.push(display);
+        } else {
+            for row in rows {
+                if let EnvRow::Cells { number, labels, .. } = row {
+                    let display = if matches!(number, EqNumber::Tag { .. }) {
+                        assign(number, st)
+                    } else {
+                        None
+                    };
+                    if let Some(d) = &display {
+                        st.bind(labels, d);
+                    }
+                    st.assigned.push(display);
+                }
+            }
+        }
+    } else if style.numbers_rows() {
         for row in rows {
             match row {
                 EnvRow::Intertext(_) | EnvRow::Hline => {}

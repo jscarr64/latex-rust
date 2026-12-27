@@ -417,6 +417,26 @@ pub enum MatrixStyle {
     Equation,
     /// `{split}`
     Split,
+    /// `{align*}`: `align` with no auto numbers (`\tag` still shows).
+    AlignStar,
+    /// `{equation*}`: `equation` with no auto number (`\tag` still shows).
+    EquationStar,
+    /// `{gather*}`: `gather` with no auto numbers (`\tag` still shows).
+    GatherStar,
+    /// `{multline*}`: `multline` with no auto number (`\tag` still shows).
+    MultlineStar,
+    /// `{alignat}`: numbered alignment with a declared pair count.
+    /// The pair count is the length of the `colspec` vector.
+    Alignat,
+    /// `{alignat*}`: `alignat` with no auto numbers.
+    AlignatStar,
+    /// `{alignedat}`: inline `alignat` with a declared pair count
+    /// (the length of the `colspec` vector).
+    Alignedat,
+    /// `{eqnarray}`: legacy three-column (rcl) numbered alignment.
+    Eqnarray,
+    /// `{eqnarray*}`: `eqnarray` with no auto numbers.
+    EqnarrayStar,
 }
 
 impl MatrixStyle {
@@ -437,28 +457,77 @@ impl MatrixStyle {
             Self::Multline => "multline",
             Self::Equation => "equation",
             Self::Split => "split",
+            Self::AlignStar => "align*",
+            Self::EquationStar => "equation*",
+            Self::GatherStar => "gather*",
+            Self::MultlineStar => "multline*",
+            Self::Alignat => "alignat",
+            Self::AlignatStar => "alignat*",
+            Self::Alignedat => "alignedat",
+            Self::Eqnarray => "eqnarray",
+            Self::EqnarrayStar => "eqnarray*",
         }
     }
 
-    /// `align` / `gather` / `multline` / `equation` take display style and numbers.
+    /// Display environments (`align`, `gather`, `multline`, `equation`,
+    /// `alignat`, `eqnarray`, and their starred forms) take display style.
     #[must_use]
     pub fn is_display_env(self) -> bool {
         matches!(
             self,
-            Self::Align | Self::Gather | Self::Multline | Self::Equation
+            Self::Align
+                | Self::AlignStar
+                | Self::Gather
+                | Self::GatherStar
+                | Self::Multline
+                | Self::MultlineStar
+                | Self::Equation
+                | Self::EquationStar
+                | Self::Alignat
+                | Self::AlignatStar
+                | Self::Eqnarray
+                | Self::EqnarrayStar
         )
     }
 
-    /// Rows are numbered unless `\nonumber` / `\notag` / `\tag` says otherwise.
+    /// Rows are auto-numbered unless `\nonumber` / `\notag` / `\tag`
+    /// says otherwise.
     #[must_use]
     pub fn numbers_rows(self) -> bool {
-        matches!(self, Self::Align | Self::Gather)
+        matches!(
+            self,
+            Self::Align | Self::Gather | Self::Alignat | Self::Eqnarray
+        )
     }
 
-    /// One equation number for the whole environment (last line for `multline`).
+    /// One auto equation number for the whole environment
+    /// (last line for `multline`).
     #[must_use]
     pub fn numbers_once(self) -> bool {
         matches!(self, Self::Equation | Self::Multline)
+    }
+
+    /// Starred display environment: no auto number, but a `\tag` on a
+    /// row (or the single `equation*` / `multline*` tag) still shows,
+    /// as in amsmath.
+    #[must_use]
+    pub fn numbers_tags_only(self) -> bool {
+        matches!(
+            self,
+            Self::AlignStar
+                | Self::GatherStar
+                | Self::AlignatStar
+                | Self::EqnarrayStar
+                | Self::EquationStar
+                | Self::MultlineStar
+        )
+    }
+
+    /// True for `alignat` / `alignat*` / `alignedat`, whose declared
+    /// pair count is stored as the length of the `colspec` vector.
+    #[must_use]
+    pub fn is_alignat_family(self) -> bool {
+        matches!(self, Self::Alignat | Self::AlignatStar | Self::Alignedat)
     }
 }
 
@@ -1920,7 +1989,9 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
         }
         MathNode::Matrix(style, spec, rows) => {
             let mut head = format!("(matrix {}", style.gold());
-            if !spec.is_empty() {
+            if style.is_alignat_family() {
+                head.push_str(&format!(" {}", spec.len()));
+            } else if !spec.is_empty() {
                 head.push(' ');
                 for c in spec {
                     head.push(c.gold());
@@ -3064,7 +3135,11 @@ fn write_matrix<'a>(
     out.push('{');
     out.push_str(style.gold());
     out.push('}');
-    if matches!(style, MatrixStyle::Array) || !spec.is_empty() {
+    if style.is_alignat_family() {
+        out.push('{');
+        out.push_str(&spec.len().to_string());
+        out.push('}');
+    } else if matches!(style, MatrixStyle::Array) || !spec.is_empty() {
         out.push('{');
         for col in spec {
             out.push(col.gold());
