@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- Fixed quadratic macro expansion: the scanner copied the unconsumed
+  input tail for every chunk, so parse time grew with the square of the
+  input size (CI `infix_rewrite_scales_linearly` failure). Scanning now
+  advances a byte offset into each frame; parse is linear again.
+
 ## [4.0.1] — 2026-12-27
 
 Housekeeping cleanup, docs only: README now leads with the 4.0.0 breaking-release
