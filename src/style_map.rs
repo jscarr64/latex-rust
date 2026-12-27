@@ -40,8 +40,8 @@ pub fn styled_char(ch: char, style: TextStyle) -> char {
             .unwrap_or(ch),
         // Slanted has no Unicode math alphabet; italic is the closest face.
         TextStyle::Sl => italic(ch).unwrap_or(ch),
-        // STIX Two Math lacks most small-cap letters; uppercase at reduced
-        // size (layout) is the honest rendering available.
+        // Character-level mapping only: layout renders \textsc with true
+        // small-cap glyphs from the bundled STIX Two Text face.
         TextStyle::Sc => ch.to_ascii_uppercase(),
     }
 }

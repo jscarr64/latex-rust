@@ -9,9 +9,9 @@ use super::tessellate::{tessellate, GlyphTris};
 use super::EguiOptions;
 use crate::color::Color;
 use crate::dim::Dim;
-use crate::error::Error;
+use crate::error::{Error, FontError};
 use crate::font::MathFont;
-use crate::layout::{BoxContent, MathBox};
+use crate::layout::{BoxContent, GlyphFace, MathBox};
 
 pub(super) fn shapes(
     tree: &MathBox,
@@ -35,20 +35,18 @@ pub(super) fn shapes(
         });
     }
     let em_px = &options.font_size_pt * &ppp;
-    let fu_px = &em_px / &Dim::from_i64(i64::from(font.units_per_em()));
     let ox = Dim::from_ieee32_bits(origin.x.to_bits());
     let oy = Dim::from_ieee32_bits(origin.y.to_bits());
     let w = &tree.width * &em_px;
     let h = (&tree.height + &tree.depth) * &em_px;
     let rect = Rect::from_min_size(origin, Vec2::new(px(&w), px(&h)));
     let baseline = &oy + &(&tree.height * &em_px);
-    let mut cache: HashMap<u16, GlyphTris> = HashMap::new();
+    let mut cache: HashMap<(GlyphFace, u16), GlyphTris> = HashMap::new();
     let mut out = Vec::new();
     emit(
         tree,
         font,
         &em_px,
-        &fu_px,
         &ox,
         &baseline,
         options.color,
@@ -83,11 +81,10 @@ fn emit(
     bx: &MathBox,
     font: &MathFont,
     em_px: &Dim,
-    fu_px: &Dim,
     origin_x: &Dim,
     parent_baseline: &Dim,
     fill: Color,
-    cache: &mut HashMap<u16, GlyphTris>,
+    cache: &mut HashMap<(GlyphFace, u16), GlyphTris>,
     out: &mut Vec<Shape>,
 ) -> Result<(), Error> {
     let mut stack = vec![EguiTask {
@@ -107,7 +104,6 @@ fn emit(
             bx,
             font,
             em_px,
-            fu_px,
             &origin_x,
             &parent_baseline,
             fill,
@@ -124,11 +120,10 @@ fn emit_one<'a>(
     bx: &'a MathBox,
     font: &MathFont,
     em_px: &Dim,
-    fu_px: &Dim,
     origin_x: &Dim,
     parent_baseline: &Dim,
     fill: Color,
-    cache: &mut HashMap<u16, GlyphTris>,
+    cache: &mut HashMap<(GlyphFace, u16), GlyphTris>,
     out: &mut Vec<Shape>,
     stack: &mut Vec<EguiTask<'a>>,
 ) -> Result<(), Error> {
@@ -136,10 +131,14 @@ fn emit_one<'a>(
     match &bx.content {
         BoxContent::Empty | BoxContent::Kern(_) => Ok(()),
         BoxContent::Glyph {
-            glyph_id, scale, ..
+            ch,
+            glyph_id,
+            face,
+            scale,
         } => {
-            let tris = glyph_tris(font, *glyph_id, cache)?;
-            let k = fu_px * scale;
+            let face_font = face.font(font).ok_or(FontError::MissingGlyph { ch: *ch })?;
+            let tris = glyph_tris(face_font, *face, *glyph_id, cache)?;
+            let k = &(em_px / &Dim::from_i64(i64::from(face_font.units_per_em()))) * scale;
             out.push(mesh_shape(tris, origin_x, &baseline, &k, fill));
             Ok(())
         }
@@ -293,14 +292,15 @@ fn push_fill_rect(
 
 fn glyph_tris(
     font: &MathFont,
+    face: GlyphFace,
     glyph_id: u16,
-    cache: &mut HashMap<u16, GlyphTris>,
+    cache: &mut HashMap<(GlyphFace, u16), GlyphTris>,
 ) -> Result<GlyphTris, Error> {
-    if let Some(t) = cache.get(&glyph_id) {
+    if let Some(t) = cache.get(&(face, glyph_id)) {
         return Ok(t.clone());
     }
-    let t = tessellate(font, glyph_id)?;
-    cache.insert(glyph_id, t.clone());
+    let t = tessellate(font, face, glyph_id)?;
+    cache.insert((face, glyph_id), t.clone());
     Ok(t)
 }
 

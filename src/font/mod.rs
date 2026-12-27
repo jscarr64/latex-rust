@@ -4,7 +4,7 @@ mod math;
 
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::prelude::*;
-use skrifa::raw::tables::gsub::SubstitutionSubtables;
+use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
 use skrifa::raw::TableProvider;
 use skrifa::MetadataProvider;
 
@@ -26,6 +26,27 @@ pub const STIX_TWO_MATH_SHA256: &str =
 
 /// Face name as shipped.
 pub const STIX_TWO_MATH_NAME: &str = "STIX Two Math";
+
+/// Embedded STIX Two Text Regular 2.13 (SIL OFL 1.1), bundled for true
+/// small caps: the Math face has no `smcp` feature, the Text face does.
+/// A `static` for the same reason as [`STIX_TWO_MATH_OTF`].
+pub static STIX_TWO_TEXT_OTF: &[u8] =
+    include_bytes!("../../fonts/stix-two-text/STIXTwoText-Regular.otf");
+
+/// SHA-256 (hex) of [`STIX_TWO_TEXT_OTF`]. Locked by gold.
+pub const STIX_TWO_TEXT_SHA256: &str =
+    "c4864ca6ec071c2d31d0d8309001faa1ee3517fffb53a31a405a697b71f52ca1";
+
+/// Face name as shipped.
+pub const STIX_TWO_TEXT_NAME: &str = "STIX Two Text";
+
+/// The embedded text face, parsed once. `None` only if the embedded
+/// bytes fail to parse, which the gold tests lock against.
+pub(crate) fn embedded_text_font() -> Option<&'static MathFont> {
+    use std::sync::OnceLock;
+    static FONT: OnceLock<Option<MathFont>> = OnceLock::new();
+    FONT.get_or_init(|| MathFont::stix_two_text().ok()).as_ref()
+}
 
 /// Horizontal glyph metrics in font units and em.
 ///
@@ -85,6 +106,8 @@ pub struct MathFont {
     glyph_count: u16,
     math: Option<MathTable>,
     script_alternates: Vec<ScriptAlternateEntry>,
+    /// GSUB `smcp` single substitutions, sorted by source glyph id.
+    small_caps: Vec<(u16, u16)>,
 }
 
 impl MathFont {
@@ -112,6 +135,23 @@ impl MathFont {
         Self::from_bytes(STIX_TWO_MATH_OTF)
     }
 
+    /// Load the embedded STIX Two Text Regular face (true small caps).
+    ///
+    /// # Errors
+    ///
+    /// [`crate::FontError::InvalidFace`] if the embedded bytes are not a usable OpenType face.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use latex_rust::MathFont;
+    /// let font = MathFont::stix_two_text().unwrap();
+    /// assert!(font.small_cap_glyph_id('a').is_some());
+    /// ```
+    pub fn stix_two_text() -> Result<Self, Error> {
+        Self::from_bytes(STIX_TWO_TEXT_OTF)
+    }
+
     /// Parse OpenType bytes. The buffer must be `'static` so the face can
     /// borrow it for the life of this value.
     pub fn from_bytes(raw: &'static [u8]) -> Result<Self, Error> {
@@ -135,6 +175,7 @@ impl MathFont {
             .table_data(Tag::new(b"MATH"))
             .and_then(|data| MathTable::parse(data.as_bytes()));
         let script_alternates = load_script_alternates(&face);
+        let small_caps = load_small_caps(&face);
 
         Ok(Self {
             raw,
@@ -146,6 +187,7 @@ impl MathFont {
             glyph_count,
             math,
             script_alternates,
+            small_caps,
         })
     }
 
@@ -230,6 +272,21 @@ impl MathFont {
     /// Metrics for OpenType glyph id `gid`, tagged with `ch` for the box payload.
     pub fn glyph_id(&self, ch: char, gid: u16) -> Result<GlyphMetrics, Error> {
         self.metrics_for(ch, u32::from(gid))
+    }
+
+    /// GSUB `smcp` small-cap glyph id for `ch`, when this face carries a
+    /// true small-cap substitution for it. The embedded Math face has no
+    /// `smcp` feature and returns `None`; the embedded Text face maps
+    /// lowercase (and accented/Greek lowercase) to designed small caps.
+    #[must_use]
+    pub fn small_cap_glyph_id(&self, ch: char) -> Option<u16> {
+        let gid = self.face.charmap().map(ch)?.to_u32();
+        let gid = u16::try_from(gid).ok()?;
+        let index = self
+            .small_caps
+            .binary_search_by_key(&gid, |entry| entry.0)
+            .ok()?;
+        Some(self.small_caps[index].1)
     }
 
     /// Draw `glyph_id` in font units. `false` when the face has no outline.
@@ -427,6 +484,80 @@ fn load_script_alternates(font: &FontRef<'static>) -> Vec<ScriptAlternateEntry> 
         }
     }
     entries
+}
+
+fn load_small_caps(font: &FontRef<'static>) -> Vec<(u16, u16)> {
+    let Ok(gsub) = font.gsub() else {
+        return Vec::new();
+    };
+    let Ok(features) = gsub.feature_list() else {
+        return Vec::new();
+    };
+    let Ok(lookups) = gsub.lookup_list() else {
+        return Vec::new();
+    };
+    let mut entries: Vec<(u16, u16)> = Vec::new();
+    for rec in features.feature_records() {
+        if rec.feature_tag() != Tag::new(b"smcp") {
+            continue;
+        }
+        let Ok(feature) = rec.feature(features.offset_data()) else {
+            continue;
+        };
+        for idx in feature.lookup_list_indices() {
+            let Ok(lookup) = lookups.lookups().get(usize::from(idx.get())) else {
+                continue;
+            };
+            let Ok(subtables) = lookup.subtables() else {
+                continue;
+            };
+            let SubstitutionSubtables::Single(tables) = subtables else {
+                continue;
+            };
+            for table in tables.iter().flatten() {
+                match table {
+                    SingleSubst::Format1(t) => {
+                        let Ok(coverage) = t.coverage() else {
+                            continue;
+                        };
+                        let delta = i32::from(t.delta_glyph_id());
+                        for glyph in coverage.iter() {
+                            let target = i32::from(glyph.to_u16()) + delta;
+                            if let Ok(target) = u16::try_from(target) {
+                                insert_small_cap(&mut entries, glyph.to_u16(), target);
+                            }
+                        }
+                    }
+                    SingleSubst::Format2(t) => {
+                        let Ok(coverage) = t.coverage() else {
+                            continue;
+                        };
+                        let targets = t.substitute_glyph_ids();
+                        for glyph in coverage.iter() {
+                            let Some(index) = coverage.get(glyph) else {
+                                continue;
+                            };
+                            if let Some(target) = targets.get(usize::from(index)) {
+                                insert_small_cap(
+                                    &mut entries,
+                                    glyph.to_u16(),
+                                    target.get().to_u16(),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    entries
+}
+
+fn insert_small_cap(entries: &mut Vec<(u16, u16)>, source: u16, target: u16) {
+    match entries.binary_search_by_key(&source, |entry| entry.0) {
+        Ok(_) => {}
+        Err(index) => entries.insert(index, (source, target)),
+    }
 }
 
 fn insert_alternate(

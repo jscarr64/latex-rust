@@ -15,7 +15,7 @@ use crate::layout::metrics::MathParams;
 use crate::layout::numbering::NumberingState;
 use crate::layout::space::{atom_space_mu, convert_bin, space_width};
 use crate::layout::style::MathStyle;
-use crate::layout::{BoxContent, MathBox};
+use crate::layout::{BoxContent, GlyphFace, MathBox};
 use crate::parser::DEFAULT_MAX_NESTING_DEPTH;
 use crate::parser::{
     AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, DelimSize, Delimiter, EnvRow,
@@ -784,6 +784,30 @@ impl Engine<'_> {
         })
     }
 
+    /// One character of a `\\textsc` run, from the bundled STIX Two Text
+    /// face: designed small-cap glyphs (`smcp`) where the face carries
+    /// them, the full-size glyph otherwise (capitals stay capitals, as
+    /// in LaTeX). A character the text face lacks is an honest
+    /// `MissingGlyph` error, never a substituted glyph.
+    fn small_cap_glyph(&self, ch: char, style: MathStyle) -> Result<MathBox, Error> {
+        let text = crate::font::embedded_text_font().ok_or(Error::Unsupported {
+            what: "embedded STIX Two Text face".into(),
+        })?;
+        let g = match text.small_cap_glyph_id(ch) {
+            Some(gid) => text.glyph_id(ch, gid)?,
+            None => text.glyph(ch)?,
+        };
+        let s = self.params.scale(style);
+        Ok(MathBox {
+            width: &g.advance * &s,
+            height: &g.height * &s,
+            depth: &g.depth * &s,
+            italic: Dim::zero(),
+            shift: Dim::zero(),
+            content: BoxContent::glyph_in_face(ch, g.glyph_id, GlyphFace::Text, s),
+        })
+    }
+
     fn space_dim(&self, kind: &SpaceKind, style: MathStyle) -> Dim {
         let mu = self.params.mu(style);
         match kind {
@@ -808,6 +832,8 @@ impl Engine<'_> {
         for c in s.chars() {
             if c == ' ' {
                 kids.push(MathBox::kern(self.params.mu(style) * Dim::from_i64(4)));
+            } else if ts == TextStyle::Sc {
+                kids.push(self.small_cap_glyph(c, style)?);
             } else {
                 kids.push(self.glyph(styled_char(c, ts), style)?);
             }
@@ -833,12 +859,11 @@ impl Engine<'_> {
                 match item {
                     TextItem::Str(s) => {
                         for c in s.chars() {
-                            let mut kid = self.glyph(styled_char(c, cur_style), style)?;
-                            if cur_style == TextStyle::Sc && c.is_ascii_lowercase() {
-                                // small caps: uppercase glyph at reduced size
-                                scale_box(&mut kid, &Dim::ratio(4, 5));
+                            if cur_style == TextStyle::Sc {
+                                kids.push(self.small_cap_glyph(c, style)?);
+                            } else {
+                                kids.push(self.glyph(styled_char(c, cur_style), style)?);
                             }
-                            kids.push(kid);
                         }
                     }
                     TextItem::Space | TextItem::ControlSpace | TextItem::NoBreakSpace => {

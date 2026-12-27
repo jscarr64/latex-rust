@@ -12,6 +12,7 @@ use skrifa::outline::OutlinePen;
 use crate::dim::Dim;
 use crate::error::{Error, FontError};
 use crate::font::MathFont;
+use crate::layout::GlyphFace;
 
 struct PathBuilder {
     d: String,
@@ -76,23 +77,23 @@ impl OutlinePen for PathBuilder {
     }
 }
 
-fn path_cache() -> &'static Mutex<HashMap<u16, String>> {
-    static CACHE: OnceLock<Mutex<HashMap<u16, String>>> = OnceLock::new();
+fn path_cache() -> &'static Mutex<HashMap<(GlyphFace, u16), String>> {
+    static CACHE: OnceLock<Mutex<HashMap<(GlyphFace, u16), String>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Outline of `glyph_id` as SVG path data, or [`FontError::MissingGlyph`] if empty.
 ///
 /// Glyph `d` strings are cached process-wide.
-pub fn glyph_path_d(font: &MathFont, glyph_id: u16) -> Result<String, Error> {
+pub fn glyph_path_d(font: &MathFont, face: GlyphFace, glyph_id: u16) -> Result<String, Error> {
     if let Ok(guard) = path_cache().lock() {
-        if let Some(d) = guard.get(&glyph_id) {
+        if let Some(d) = guard.get(&(face, glyph_id)) {
             return Ok(d.clone());
         }
     }
     let d = glyph_path_d_uncached(font, glyph_id)?;
     if let Ok(mut guard) = path_cache().lock() {
-        guard.insert(glyph_id, d.clone());
+        guard.insert((face, glyph_id), d.clone());
     }
     Ok(d)
 }
