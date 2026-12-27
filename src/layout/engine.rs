@@ -3317,6 +3317,14 @@ fn is_tex_accent(kind: AccentKind) -> bool {
             | AccentKind::Underleftrightarrow
             | AccentKind::Overbrace
             | AccentKind::Underbrace
+            | AccentKind::Overgroup
+            | AccentKind::Undergroup
+            | AccentKind::Utilde
+            | AccentKind::OverRightArrow
+            | AccentKind::Overparen
+            | AccentKind::Underparen
+            | AccentKind::Overbracket
+            | AccentKind::Underbracket
     )
 }
 
@@ -3358,6 +3366,13 @@ fn is_stretchy_accent(kind: AccentKind) -> bool {
             | AccentKind::Underleftrightarrow
             | AccentKind::Overbrace
             | AccentKind::Underbrace
+            | AccentKind::Overgroup
+            | AccentKind::Undergroup
+            | AccentKind::OverRightArrow
+            | AccentKind::Overparen
+            | AccentKind::Underparen
+            | AccentKind::Overbracket
+            | AccentKind::Underbracket
     )
 }
 
@@ -3380,6 +3395,8 @@ fn is_diacritic_accent(kind: AccentKind) -> bool {
             | AccentKind::Ring
             // \vec is drawn with the combining arrow, a diacritic
             | AccentKind::Vec
+            | AccentKind::Utilde
+            | AccentKind::OverRightArrow
     )
 }
 
@@ -3390,6 +3407,10 @@ fn is_under_accent(kind: AccentKind) -> bool {
             | AccentKind::Underrightarrow
             | AccentKind::Underleftrightarrow
             | AccentKind::Underbrace
+            | AccentKind::Undergroup
+            | AccentKind::Utilde
+            | AccentKind::Underparen
+            | AccentKind::Underbracket
     )
 }
 
@@ -3415,6 +3436,12 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
         AccentKind::Overleftrightarrow | AccentKind::Underleftrightarrow => &['↔', '\u{27F7}'],
         AccentKind::Overbrace => &['⏞'],
         AccentKind::Underbrace => &['⏟'],
+        AccentKind::Overgroup | AccentKind::Overparen => &['⏜'],
+        AccentKind::Undergroup | AccentKind::Underparen => &['⏝'],
+        AccentKind::Utilde => &['\u{0330}'],
+        AccentKind::OverRightArrow => &['\u{20D7}'],
+        AccentKind::Overbracket => &['⎴'],
+        AccentKind::Underbracket => &['⎵'],
         AccentKind::Not
         | AccentKind::Overline
         | AccentKind::Underline

@@ -106,6 +106,22 @@ pub enum AccentKind {
     Ring,
     /// `\not`
     Not,
+    /// `\overgroup`
+    Overgroup,
+    /// `\undergroup`
+    Undergroup,
+    /// `\utilde`
+    Utilde,
+    /// `\Overrightarrow`
+    OverRightArrow,
+    /// `\overparen`
+    Overparen,
+    /// `\underparen`
+    Underparen,
+    /// `\overbracket`
+    Overbracket,
+    /// `\underbracket`
+    Underbracket,
 }
 
 impl AccentKind {
@@ -141,6 +157,14 @@ impl AccentKind {
             Self::Boxed => "boxed",
             Self::Ring => "mathring",
             Self::Not => "not",
+            Self::Overgroup => "overgroup",
+            Self::Undergroup => "undergroup",
+            Self::Utilde => "utilde",
+            Self::OverRightArrow => "Overrightarrow",
+            Self::Overparen => "overparen",
+            Self::Underparen => "underparen",
+            Self::Overbracket => "overbracket",
+            Self::Underbracket => "underbracket",
         }
     }
 }

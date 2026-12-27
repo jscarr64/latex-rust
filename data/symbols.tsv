@@ -490,3 +490,11 @@ _	General	Symbol	\_	Underscore
 [ ]	General	Container	\xrightharpoondown{}	Extensible right harpoon down with label
 [ ]	General	Container	\xlongequal{}	Extensible long equal sign with label
 =	General	Symbol	\longequal	Long equal sign
+[ ]⏜	Accents & Vectors	Modifier	\overgroup{}	Over group accent
+[ ]⏝	Accents & Vectors	Modifier	\undergroup{}	Under group accent
+[ ]̰	Accents & Vectors	Modifier	\utilde{}	Under tilde accent
+[ ]⃗	Accents & Vectors	Modifier	\Overrightarrow{}	Over right arrow accent
+[ ]⏜	Accents & Vectors	Modifier	\overparen{}	Over parenthesis accent
+[ ]⏝	Accents & Vectors	Modifier	\underparen{}	Under parenthesis accent
+[ ]⎴	Accents & Vectors	Modifier	\overbracket{}	Over bracket accent
+[ ]⎵	Accents & Vectors	Modifier	\underbracket{}	Under bracket accent

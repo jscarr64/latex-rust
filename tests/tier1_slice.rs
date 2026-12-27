@@ -57,3 +57,44 @@ fn extensible_arrows() {
         );
     }
 }
+
+#[test]
+fn accents() {
+    for cmd in [
+        "overgroup",
+        "undergroup",
+        "utilde",
+        "Overrightarrow",
+        "overparen",
+        "underparen",
+        "overbracket",
+        "underbracket",
+    ] {
+        check(&format!(r"\{cmd}{{x}}"));
+        check(&format!(r"\{cmd}{{a+b+c}}"));
+    }
+}
+
+#[test]
+fn accent_geometry() {
+    let font = MathFont::stix_two_math().unwrap();
+    let dims = |s: &str| {
+        let bx = layout(&parse(s).unwrap(), &font, MathStyle::Text).unwrap();
+        (bx.height.clone(), bx.depth.clone())
+    };
+    let (h, d) = dims("x");
+    for cmd in ["undergroup", "utilde", "underparen", "underbracket"] {
+        let (_, dd) = dims(&format!(r"\{cmd}{{x}}"));
+        assert!(
+            dd.cmp(&d).is_some_and(|o| o == std::cmp::Ordering::Greater),
+            "{cmd} depth {dd} not below x depth {d}"
+        );
+    }
+    for cmd in ["overgroup", "Overrightarrow", "overparen", "overbracket"] {
+        let (hh, _) = dims(&format!(r"\{cmd}{{x}}"));
+        assert!(
+            hh.cmp(&h).is_some_and(|o| o == std::cmp::Ordering::Greater),
+            "{cmd} height {hh} not above x height {h}"
+        );
+    }
+}
