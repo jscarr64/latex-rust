@@ -2627,6 +2627,20 @@ fn write_over_under<'a>(
         let cmd = match (name.as_str(), over) {
             ("longrightarrow", Some(_)) => Some("xrightarrow"),
             ("longleftarrow", Some(_)) => Some("xleftarrow"),
+            ("longmapsto", Some(_)) => Some("xmapsto"),
+            ("Longleftarrow", Some(_)) => Some("xLeftarrow"),
+            ("Longrightarrow", Some(_)) => Some("xRightarrow"),
+            ("longleftrightarrow", Some(_)) => Some("xleftrightarrow"),
+            ("Longleftrightarrow", Some(_)) => Some("xLeftrightarrow"),
+            ("hookleftarrow", Some(_)) => Some("xhookleftarrow"),
+            ("hookrightarrow", Some(_)) => Some("xhookrightarrow"),
+            ("twoheadleftarrow", Some(_)) => Some("xtwoheadleftarrow"),
+            ("twoheadrightarrow", Some(_)) => Some("xtwoheadrightarrow"),
+            ("leftharpoonup", Some(_)) => Some("xleftharpoonup"),
+            ("leftharpoondown", Some(_)) => Some("xleftharpoondown"),
+            ("rightharpoonup", Some(_)) => Some("xrightharpoonup"),
+            ("rightharpoondown", Some(_)) => Some("xrightharpoondown"),
+            ("longequal", Some(_)) => Some("xlongequal"),
             _ => None,
         };
         if let Some(cmd) = cmd {

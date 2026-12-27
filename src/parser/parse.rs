@@ -818,7 +818,27 @@ fn is_delimiter_command(name: &str) -> bool {
 fn takes_option(name: &str) -> bool {
     matches!(
         name,
-        "sqrt" | "xrightarrow" | "xleftarrow" | "color" | "textcolor" | "colorbox" | "fcolorbox"
+        "sqrt"
+            | "xrightarrow"
+            | "xleftarrow"
+            | "xmapsto"
+            | "xLeftarrow"
+            | "xRightarrow"
+            | "xleftrightarrow"
+            | "xLeftrightarrow"
+            | "xhookleftarrow"
+            | "xhookrightarrow"
+            | "xtwoheadleftarrow"
+            | "xtwoheadrightarrow"
+            | "xleftharpoonup"
+            | "xleftharpoondown"
+            | "xrightharpoonup"
+            | "xrightharpoondown"
+            | "xlongequal"
+            | "color"
+            | "textcolor"
+            | "colorbox"
+            | "fcolorbox"
     )
 }
 

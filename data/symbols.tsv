@@ -475,3 +475,18 @@ _	General	Symbol	\_	Underscore
 ð	AMS	Symbol	\eth	Eth
 ∁	AMS	Symbol	\complement	Complement
 ∍	AMS	Symbol	\backepsilon	Back epsilon
+[ ]	General	Container	\xmapsto{}	Extensible maps-to arrow with label
+[ ]	General	Container	\xLeftarrow{}	Extensible left double arrow with label
+[ ]	General	Container	\xRightarrow{}	Extensible right double arrow with label
+[ ]	General	Container	\xleftrightarrow{}	Extensible left-right arrow with label
+[ ]	General	Container	\xLeftrightarrow{}	Extensible left-right double arrow with label
+[ ]	General	Container	\xhookleftarrow{}	Extensible hook left arrow with label
+[ ]	General	Container	\xhookrightarrow{}	Extensible hook right arrow with label
+[ ]	General	Container	\xtwoheadleftarrow{}	Extensible two-head left arrow with label
+[ ]	General	Container	\xtwoheadrightarrow{}	Extensible two-head right arrow with label
+[ ]	General	Container	\xleftharpoonup{}	Extensible left harpoon up with label
+[ ]	General	Container	\xleftharpoondown{}	Extensible left harpoon down with label
+[ ]	General	Container	\xrightharpoonup{}	Extensible right harpoon up with label
+[ ]	General	Container	\xrightharpoondown{}	Extensible right harpoon down with label
+[ ]	General	Container	\xlongequal{}	Extensible long equal sign with label
+=	General	Symbol	\longequal	Long equal sign

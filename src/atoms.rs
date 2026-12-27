@@ -238,6 +238,7 @@ pub fn symbol_atom_kind(name: &str) -> AtomKind {
         | "leadsto"
         | "restriction"
         | "owns"
+        | "longequal"
         | "le"
         | "ge"
         | "ne"

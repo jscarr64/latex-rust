@@ -423,19 +423,39 @@ impl Engine<'_> {
                 if let Some(_u) = under {
                     labels = labels.max(&self.take_box()?.width);
                 }
-                // \xrightarrow and \xleftarrow as amsmath's \ext@arrow sets
-                // them: the arrow as wide as the widest label plus 5mu on the
-                // tail side and 9mu on the head side at script size, each
-                // label padded 3mu on the head side, and the whole a relation
+                // Extensible arrows as amsmath's \ext@arrow sets them: the
+                // arrow as wide as the widest label plus 5mu on the tail side
+                // and 9mu on the head side at script size, each label padded
+                // 3mu on the head side, and the whole a relation. The base
+                // symbol names the arrow: (left head, right head, fill).
                 let arrow = match base.as_ref() {
-                    MathNode::Symbol(name) if name == "longrightarrow" => Some('→'),
-                    MathNode::Symbol(name) if name == "longleftarrow" => Some('←'),
+                    MathNode::Symbol(name) => match name.as_str() {
+                        "longrightarrow" => Some((None, Some('→'), '−')),
+                        "longleftarrow" => Some((Some('←'), None, '−')),
+                        "longmapsto" => Some((Some('|'), Some('→'), '−')),
+                        "Longleftarrow" => Some((Some('⇐'), None, '−')),
+                        "Longrightarrow" => Some((None, Some('⇒'), '−')),
+                        "longleftrightarrow" => Some((Some('←'), Some('→'), '−')),
+                        "Longleftrightarrow" => Some((Some('⇐'), Some('⇒'), '−')),
+                        "hookleftarrow" => Some((Some('↩'), None, '−')),
+                        "hookrightarrow" => Some((None, Some('↪'), '−')),
+                        "twoheadleftarrow" => Some((Some('↞'), None, '−')),
+                        "twoheadrightarrow" => Some((None, Some('↠'), '−')),
+                        "leftharpoonup" => Some((Some('↼'), None, '−')),
+                        "leftharpoondown" => Some((Some('↽'), None, '−')),
+                        "rightharpoonup" => Some((None, Some('⇀'), '−')),
+                        "rightharpoondown" => Some((None, Some('⇁'), '−')),
+                        "longequal" => Some((None, None, '=')),
+                        _ => None,
+                    },
                     _ => None,
                 };
-                if let Some(ch) = arrow.filter(|_| over.is_some() || under.is_some()) {
+                if let Some((left, right, fill)) =
+                    arrow.filter(|_| over.is_some() || under.is_some())
+                {
                     let mu = self.params.mu(style.into_script());
                     let needed = &labels + &(mu.clone() * Dim::from_i64(14));
-                    b = self.arrow_fill(ch, &needed, style)?;
+                    b = self.arrow_fill(left, right, fill, &needed, style)?;
                     let tail = mu * Dim::from_i64(3);
                     let padded = |present: bool| -> Result<Option<MathBox>, Error> {
                         if !present {
@@ -443,10 +463,10 @@ impl Engine<'_> {
                         }
                         let label = self.take_box()?;
                         let pad = MathBox::kern(tail.clone());
-                        Ok(Some(MathBox::hpack(if ch == '←' {
-                            vec![pad, label]
-                        } else {
-                            vec![label, pad]
+                        Ok(Some(MathBox::hpack(match (left, right) {
+                            (Some(_), None) => vec![pad, label],
+                            (None, Some(_)) => vec![label, pad],
+                            _ => vec![label],
                         })))
                     };
                     let over_b = padded(over.is_some())?;
@@ -1609,38 +1629,61 @@ impl Engine<'_> {
         }
     }
 
-    /// an arrow `needed` wide as amsmath's \arrowfill@ draws it: a minus
-    /// at the tail, minus signs over the length, the head at the other end,
-    /// tail and head each overlapping the fill by 7mu and the fill's pieces
-    /// one another by 2mu a side; never shorter than tail and head with
-    /// their overlap
-    fn arrow_fill(&self, head: char, needed: &Dim, style: MathStyle) -> Result<MathBox, Error> {
-        let tip = self.glyph(head, style)?;
-        let bar = self.glyph('\u{2212}', style)?;
+    /// An extensible arrow `needed` wide as amsmath's \arrowfill@ draws
+    /// it: minus signs (or `fill`) over the length, a head at either end
+    /// where the arrow has one, tail and head each overlapping the fill by
+    /// 7mu and the fill's pieces one another by 2mu a side; never shorter
+    /// than the two end pieces with their overlap.
+    fn arrow_fill(
+        &self,
+        left: Option<char>,
+        right: Option<char>,
+        fill: char,
+        needed: &Dim,
+        style: MathStyle,
+    ) -> Result<MathBox, Error> {
+        let bar = self.glyph(fill, style)?;
+        let left_b = match left {
+            Some(ch) => self.glyph(ch, style)?,
+            None => bar.clone(),
+        };
+        let right_b = match right {
+            Some(ch) => self.glyph(ch, style)?,
+            None => bar.clone(),
+        };
         let mu = self.params.mu(style);
         let seven = mu.clone() * Dim::from_i64(7);
-        let least = &(&tip.width + &bar.width) - &(seven.clone() * Dim::from_i64(2));
+        let least = &(&left_b.width + &right_b.width) - &(seven * Dim::from_i64(2));
         let width = needed.max(&least);
-        let height = tip.height.max(&bar.height);
-        let depth = tip.depth.max(&bar.depth);
+        let height = left_b.height.max(&right_b.height).max(&bar.height);
+        let depth = left_b.depth.max(&right_b.depth).max(&bar.depth);
         let at = |x: Dim, b: &MathBox| MathBox::hpack(vec![MathBox::kern(x), b.clone()]);
         let nine = mu.clone() * Dim::from_i64(9);
-        // where the tail and head sit, and the first and last fill bar: a
-        // fill piece is the bar with 2mu taken off each side, the fill
-        // running from 7mu inside the tail to 7mu inside the head
-        let (tip_at, tail_at, first, last) = if head == '←' {
-            let tail_at = &width - &bar.width;
-            (Dim::zero(), tail_at.clone(), &tip.width - &nine, tail_at)
+        let right_at = &width - &right_b.width;
+        // The first and last fill piece: a fill piece is the bar with 2mu
+        // taken off each side, the fill running from 7mu inside the left
+        // piece to 7mu inside the right piece. A lone left head keeps the
+        // original \xleftarrow placement, its last fill piece under the
+        // tail bar at the right end.
+        let first = if left.is_some() {
+            &left_b.width - &nine
         } else {
-            let tip_at = &width - &tip.width;
-            let last = &(&tip_at + &nine) - &bar.width;
-            (tip_at, Dim::zero(), &bar.width - &nine, last)
+            &bar.width - &nine
         };
-        let mut kids = vec![at(tail_at, &bar)];
+        let last = if left.is_some() && right.is_none() {
+            right_at.clone()
+        } else {
+            &(&right_at + &nine) - &bar.width
+        };
+        let mut kids = Vec::new();
         let step = &bar.width - &(mu * Dim::from_i64(4));
-        // a fill shorter than its pieces' overlaps has none: the tail lies
-        // under the head
-        if first.cmp(&last).is_some_and(|o| o != Ordering::Greater) {
+        // a fill shorter than its pieces' overlaps has none: the end
+        // pieces lie over one another
+        if first.cmp(&last).is_some_and(|o| o != Ordering::Greater)
+            && step
+                .cmp(&Dim::zero())
+                .is_some_and(|o| o == Ordering::Greater)
+        {
             let mut x = first;
             while x.cmp(&last).is_some_and(|o| o == Ordering::Less) {
                 kids.push(at(x.clone(), &bar));
@@ -1648,7 +1691,8 @@ impl Engine<'_> {
             }
             kids.push(at(last, &bar));
         }
-        kids.push(at(tip_at, &tip));
+        kids.push(at(Dim::zero(), &left_b));
+        kids.push(at(right_at, &right_b));
         Ok(MathBox {
             width,
             height,
