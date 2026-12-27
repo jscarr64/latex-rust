@@ -2491,7 +2491,15 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
             sub,
             sup,
         } => {
-            out.node(base);
+            // The base operator's own limits flag is redundant inside
+            // OpLimits; print it at its default so the mode command alone
+            // carries the meaning and reparsing rebuilds the same tree.
+            match base.as_ref() {
+                MathNode::Operator(name, _) => {
+                    write_operator(out, name, operator_limits(name).unwrap_or(true));
+                }
+                _ => out.node(base),
+            }
             write_cmd(out, mode.gold());
             if let Some(sub) = sub {
                 out.push('_');
@@ -3238,7 +3246,7 @@ fn write_operator(out: &mut LatexBuf<'_>, name: &str, limits: bool) {
     }
 }
 
-fn operator_limits(name: &str) -> Option<bool> {
+pub(crate) fn operator_limits(name: &str) -> Option<bool> {
     Some(match name {
         "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan" | "sinh"
         | "cosh" | "tanh" | "coth" | "log" | "ln" | "lg" | "exp" | "limsup" | "liminf" | "sup"

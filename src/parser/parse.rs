@@ -4,8 +4,8 @@
 //! The math list itself is a TeX-style row of atoms, not an arithmetic tree.
 
 use super::ast::{
-    AccentKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber, FracStyle, IntegralKind,
-    MathNode, TextRun, TextStyle,
+    operator_limits, AccentKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber,
+    FracStyle, IntegralKind, MathNode, TextRun, TextStyle,
 };
 use super::group_rules;
 use super::preproc::preprocess;
@@ -1140,14 +1140,21 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
             }
             nucleus
         }
-        Base::OperatorLimits => MathNode::OpLimits {
-            // \operatorname* semantics: limits in display, side scripts
-            // in text, like \max.
-            mode: super::ast::LimitsMode::DisplayLimits,
-            base: Box::new(nucleus),
-            sub: sub.map(Box::new),
-            sup: sup.map(Box::new),
-        },
+        Base::OperatorLimits => {
+            // Normalize the redundant base flag to its default (see the
+            // OpLimits printer).
+            if let MathNode::Operator(name, flag) = &mut nucleus {
+                *flag = operator_limits(name).unwrap_or(true);
+            }
+            MathNode::OpLimits {
+                // \operatorname* semantics: limits in display, side scripts
+                // in text, like \max.
+                mode: super::ast::LimitsMode::DisplayLimits,
+                base: Box::new(nucleus),
+                sub: sub.map(Box::new),
+                sup: sup.map(Box::new),
+            }
+        }
         Base::Other => match (sub, sup) {
             (None, None) => nucleus,
             (Some(s), None) => MathNode::Subscript(Box::new(nucleus), Box::new(s)),

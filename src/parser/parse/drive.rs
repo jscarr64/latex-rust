@@ -14,8 +14,8 @@ use crate::color::Color;
 use crate::dim::Dim;
 use crate::error::ParseError;
 use crate::parser::ast::{
-    AccentKind, AdjustKind, AtomKind, ColSpec, Delimiter, EnvRow, EqNumber, FracStyle,
-    IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextStyle,
+    operator_limits, AccentKind, AdjustKind, AtomKind, ColSpec, Delimiter, EnvRow, EqNumber,
+    FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextStyle,
 };
 use crate::parser::token::Token;
 
@@ -629,12 +629,17 @@ fn apply_limits_mode(mut nucleus: MathNode, mode: LimitsMode) -> MathNode {
             }
             nucleus
         }
-        Shape::Wrap => MathNode::OpLimits {
-            mode,
-            base: Box::new(nucleus),
-            sub: None,
-            sup: None,
-        },
+        Shape::Wrap => {
+            if let MathNode::Operator(name, flag) = &mut nucleus {
+                *flag = operator_limits(name).unwrap_or(true);
+            }
+            MathNode::OpLimits {
+                mode,
+                base: Box::new(nucleus),
+                sub: None,
+                sup: None,
+            }
+        }
         Shape::Already => {
             if let MathNode::OpLimits { mode: slot, .. } = &mut nucleus {
                 *slot = mode;
