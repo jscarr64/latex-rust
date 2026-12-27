@@ -18,9 +18,9 @@ use crate::layout::style::MathStyle;
 use crate::layout::{BoxContent, MathBox};
 use crate::parser::DEFAULT_MAX_NESTING_DEPTH;
 use crate::parser::{
-    AccentKind, AdjustKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, FracStyle,
-    IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextItem, TextRun,
-    TextStyle,
+    AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, DelimSize, Delimiter, EnvRow,
+    FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextItem,
+    TextRun, TextStyle,
 };
 use crate::style_map::styled_char;
 use crate::symbols::lookup;
@@ -517,6 +517,9 @@ impl Engine<'_> {
             MathNode::Multicolumn(_, _, _) => Ok(Item {
                 class: Some(AtomKind::Inner),
                 bx: self.take_box()?,
+            }),
+            MathNode::CdArrow(_, _, _) => Err(Error::Unsupported {
+                what: "CD arrow outside CD environment".into(),
             }),
             MathNode::Intertext(_n) => Ok(Item {
                 class: Some(AtomKind::Ord),
@@ -2447,6 +2450,7 @@ impl Engine<'_> {
             // dcases cells are display style (walk plans them so); the
             // brace and axis follow display too.
             MatrixStyle::Dcases => self.cases_env(style_m, rows, MathStyle::Display),
+            MatrixStyle::Cd => self.cd_env(rows, body_style),
             _ => self.centered_matrix(style_m, spec, rows, body_style),
         }
     }
@@ -3077,6 +3081,189 @@ impl Engine<'_> {
         Ok(Item {
             class: Some(AtomKind::Inner),
             bx: self.attach_number(body, num, style),
+        })
+    }
+
+    /// amscd `CD`: a grid of objects and arrow cells. Horizontal arrows
+    /// stretch to their column, vertical arrows to their row; labels
+    /// sit above/below (horizontal) or left/right (vertical) in script
+    /// style (the walk plans them so).
+    fn cd_env(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
+        let data = data_cells(rows)?;
+        enum Cell {
+            Object(MathBox),
+            Arrow(CdArrowKind, Option<MathBox>, Option<MathBox>),
+        }
+        let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(data.len());
+        for row in &data {
+            let mut cells = Vec::with_capacity(row.len());
+            for cell in row {
+                if let MathNode::CdArrow(kind, first, second) = cell {
+                    let first = if first.is_some() {
+                        Some(self.take_box()?)
+                    } else {
+                        None
+                    };
+                    let second = if second.is_some() {
+                        Some(self.take_box()?)
+                    } else {
+                        None
+                    };
+                    cells.push(Cell::Arrow(*kind, first, second));
+                } else {
+                    if contains_multicolumn(cell) {
+                        return Err(Error::Unsupported {
+                            what: "multicolumn in CD".into(),
+                        });
+                    }
+                    cells.push(Cell::Object(self.take_box()?));
+                }
+            }
+            grid.push(cells);
+        }
+        let ncols = grid.iter().map(Vec::len).max().unwrap_or(0);
+        let em = self.params.em(style);
+        let axis = &self.params.axis_height * &self.params.scale(style);
+        let thin = self.params.mu(style) * Dim::from_i64(3);
+        // Column widths: objects as they are; a horizontal arrow at
+        // least 2em and at least its widest label; a vertical arrow
+        // its glyph plus side labels.
+        let mut col_w = vec![Dim::zero(); ncols];
+        for row in &grid {
+            for (j, cell) in row.iter().enumerate() {
+                let w = match cell {
+                    Cell::Object(bx) => bx.width.clone(),
+                    Cell::Arrow(kind, first, second) => match kind {
+                        CdArrowKind::Right | CdArrowKind::Left | CdArrowKind::Equal => {
+                            let mut w = &em * &Dim::from_i64(2);
+                            for label in [first, second].into_iter().flatten() {
+                                w = w.max(&label.width);
+                            }
+                            w
+                        }
+                        CdArrowKind::Down | CdArrowKind::Up => {
+                            let mut w = self
+                                .glyph(
+                                    if *kind == CdArrowKind::Down {
+                                        '↓'
+                                    } else {
+                                        '↑'
+                                    },
+                                    style,
+                                )?
+                                .width
+                                .clone();
+                            for label in [first, second].into_iter().flatten() {
+                                w = &w + &thin + &label.width;
+                            }
+                            w
+                        }
+                        CdArrowKind::Parallel => self.glyph('‖', style)?.width.clone(),
+                        CdArrowKind::Empty => Dim::zero(),
+                    },
+                };
+                col_w[j] = col_w[j].max(&w);
+            }
+        }
+        // Row spans for vertical arrows: at least 1.8em, at least the
+        // tallest object or side label in the row.
+        let mut row_span = Vec::with_capacity(grid.len());
+        for row in &grid {
+            let mut span = &em * &Dim::ratio(9, 5);
+            for cell in row {
+                match cell {
+                    Cell::Object(bx) => span = span.max(&(&bx.height + &bx.depth)),
+                    Cell::Arrow(_, first, second) => {
+                        for label in [first, second].into_iter().flatten() {
+                            span = span.max(&(&label.height + &label.depth));
+                        }
+                    }
+                }
+            }
+            row_span.push(span);
+        }
+        let mut packed_rows: Vec<Vec<MathBox>> = Vec::with_capacity(grid.len());
+        for (i, row) in grid.into_iter().enumerate() {
+            let mut cells = Vec::with_capacity(row.len());
+            for (j, cell) in row.into_iter().enumerate() {
+                let bx = match cell {
+                    Cell::Object(bx) => bx,
+                    Cell::Arrow(kind, first, second) => match kind {
+                        CdArrowKind::Right | CdArrowKind::Left => {
+                            let (left, right) = if kind == CdArrowKind::Right {
+                                (None, Some('→'))
+                            } else {
+                                (Some('←'), None)
+                            };
+                            let arrow = self.arrow_fill(left, right, '−', &col_w[j], style)?;
+                            self.limits_around(arrow, first, second, style).bx
+                        }
+                        CdArrowKind::Equal => {
+                            // Two rules centred on the axis.
+                            let thick = self.params.fraction_rule_thickness.clone()
+                                * self.params.scale(style);
+                            let half = &thick / &Dim::from_i64(2);
+                            let offset = &axis + &(&thick * &Dim::ratio(3, 2));
+                            let bar = |shift: Dim| {
+                                MathBox::rule(col_w[j].clone(), half.clone(), half.clone())
+                                    .with_shift(shift)
+                            };
+                            MathBox {
+                                width: col_w[j].clone(),
+                                height: &offset + &half,
+                                depth: (&thick * &Dim::ratio(3, 2) - &axis).clamp_nonneg(),
+                                italic: Dim::zero(),
+                                shift: Dim::zero(),
+                                content: BoxContent::Overlap(vec![
+                                    bar(offset),
+                                    bar(&axis - &(&thick * &Dim::ratio(3, 2))),
+                                ]),
+                            }
+                        }
+                        CdArrowKind::Down | CdArrowKind::Up | CdArrowKind::Parallel => {
+                            let ch = match kind {
+                                CdArrowKind::Down => '↓',
+                                CdArrowKind::Up => '↑',
+                                _ => '‖',
+                            };
+                            let arrow = self.sized_glyph(ch, &row_span[i], style)?;
+                            let arrow = self.center_delimiter(arrow, &axis);
+                            let mut parts = Vec::new();
+                            if let Some(label) = first {
+                                let shift = &axis - &(&label.height / &Dim::from_i64(2));
+                                parts.push(label.with_shift(shift));
+                                parts.push(MathBox::kern(thin.clone()));
+                            }
+                            parts.push(arrow);
+                            if let Some(label) = second {
+                                parts.push(MathBox::kern(thin.clone()));
+                                let shift = &axis - &(&label.height / &Dim::from_i64(2));
+                                parts.push(label.with_shift(shift));
+                            }
+                            shifted_hpack(parts)
+                        }
+                        CdArrowKind::Empty => MathBox::empty(),
+                    },
+                };
+                cells.push(bx);
+            }
+            packed_rows.push(cells);
+        }
+        let column_gap = self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2);
+        let baseline_skip = self.tex_points_in_root_em(TEX_BASELINE_SKIP_PT);
+        let packed = self.build_amsmath_rows(
+            packed_rows,
+            &column_gap,
+            &baseline_skip,
+            |_| ColSpec::Center,
+            |column| column > 0,
+        );
+        let gaps = self.aligned_interrow_gaps(&packed);
+        let stack = self.center_amsmath_stack(packed, &gaps, style);
+        let bx = self.wrap_amsmath_stack(stack, (None, None), style)?;
+        Ok(Item {
+            class: Some(AtomKind::Inner),
+            bx,
         })
     }
 
@@ -3726,7 +3913,10 @@ fn contains_multicolumn(node: &MathNode) -> bool {
                     }
                 }
             }
-            MathNode::Sum(lo, hi) | MathNode::Product(lo, hi) | MathNode::Integral(_, lo, hi) => {
+            MathNode::Sum(lo, hi)
+            | MathNode::Product(lo, hi)
+            | MathNode::Integral(_, lo, hi)
+            | MathNode::CdArrow(_, lo, hi) => {
                 if let Some(hi) = hi {
                     stack.push(hi);
                 }
@@ -4289,7 +4479,9 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Hline
             | MathNode::Cline(_, _)
             | MathNode::Hdashline => return None,
-            MathNode::Multicolumn(_, _, _) => return Some(AtomKind::Inner),
+            MathNode::Multicolumn(_, _, _) | MathNode::CdArrow(_, _, _) => {
+                return Some(AtomKind::Inner)
+            }
         }
     }
 }

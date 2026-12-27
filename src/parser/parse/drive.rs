@@ -14,8 +14,9 @@ use crate::color::Color;
 use crate::dim::Dim;
 use crate::error::ParseError;
 use crate::parser::ast::{
-    operator_limits, AccentKind, AdjustKind, AtomKind, ColSpec, Delimiter, EnvRow, EqNumber,
-    FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextStyle,
+    operator_limits, AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, Delimiter, EnvRow,
+    EqNumber, FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind,
+    TextStyle,
 };
 use crate::parser::token::Token;
 
@@ -1523,6 +1524,7 @@ fn step_begin(
         parser.skip_ws();
         let look = match parser.peek() {
             Some(Token::AlignmentTab) => 1,
+            Some(Token::Char('@')) if st.style == MatrixStyle::Cd => 5,
             Some(Token::Command(n)) if n == "\\" || n == "cr" => 2,
             Some(Token::Command(n)) if n == "end" => 3,
             None => 0,
@@ -1531,8 +1533,13 @@ fn step_begin(
         return match look {
             1 => {
                 parser.bump();
-                Ok(Step::Call(Kind::list(Stop::cell()), true))
+                parser.skip_ws();
+                if st.style == MatrixStyle::Cd && matches!(parser.peek(), Some(Token::Char('@'))) {
+                    return cd_arrow_cell(parser, st);
+                }
+                Ok(Step::Call(Kind::list(cell_stop(st.style)), true))
             }
+            5 => cd_arrow_cell(parser, st),
             2 => {
                 parser.bump();
                 push_row(st);
@@ -1552,6 +1559,13 @@ fn step_begin(
                 "unmatched \\begin (missing \\end)".into(),
             )),
             _ => {
+                // In CD an object cell follows an arrow cell with no
+                // separator: `A @>f>> B` is three cells.
+                if st.style == MatrixStyle::Cd
+                    && matches!(st.cells.last(), Some(MathNode::CdArrow(..)))
+                {
+                    return Ok(Step::Call(Kind::list(cell_stop(st.style)), true));
+                }
                 let Some(tok) = parser.peek().cloned() else {
                     return Err(internal("environment token"));
                 };
@@ -1562,6 +1576,10 @@ fn step_begin(
         };
     }
     parser.skip_ws();
+    if st.style == MatrixStyle::Cd && matches!(parser.peek(), Some(Token::Char('@'))) {
+        st.phase = BeginPhase::Cell;
+        return cd_arrow_cell(parser, st);
+    }
     let look = match parser.peek() {
         Some(Token::Command(n)) if n == "end" => 1,
         Some(Token::Command(n)) if n == "hline" => 2,
@@ -1600,8 +1618,16 @@ fn step_begin(
         }
         _ => {
             st.phase = BeginPhase::Cell;
-            Ok(Step::Call(Kind::list(Stop::cell()), true))
+            Ok(Step::Call(Kind::list(cell_stop(st.style)), true))
         }
+    }
+}
+
+fn cell_stop(style: MatrixStyle) -> Stop {
+    if style == MatrixStyle::Cd {
+        Stop::cd_cell()
+    } else {
+        Stop::cell()
     }
 }
 
@@ -2297,6 +2323,256 @@ fn start_xarrow(parser: &mut super::Parser, arrow: &str) -> Result<Classified, P
     }))
 }
 
+/// Parse one amscd arrow cell at the current `@` and hand it to the
+/// environment state machine as a finished cell.
+fn cd_arrow_cell(parser: &mut super::Parser, st: &mut BeginState) -> Result<Step, ParseError> {
+    let node = parse_cd_arrow(parser)?;
+    st.phase = BeginPhase::Cell;
+    step_begin(parser, st, &mut Some(node))
+}
+
+fn parse_cd_arrow(parser: &mut super::Parser) -> Result<MathNode, ParseError> {
+    parser.bump(); // '@'
+    let dir = match parser.peek() {
+        Some(Token::Char(c)) => *c,
+        _ => return Err(ParseError::Malformed("CD arrow after @".into())),
+    };
+    let kind = match dir {
+        '>' => CdArrowKind::Right,
+        '<' => CdArrowKind::Left,
+        'V' => CdArrowKind::Down,
+        'A' => CdArrowKind::Up,
+        '=' => {
+            parser.bump();
+            return Ok(MathNode::CdArrow(CdArrowKind::Equal, None, None));
+        }
+        '|' => {
+            parser.bump();
+            return Ok(MathNode::CdArrow(CdArrowKind::Parallel, None, None));
+        }
+        '.' => {
+            parser.bump();
+            return Ok(MathNode::CdArrow(CdArrowKind::Empty, None, None));
+        }
+        other => {
+            return Err(ParseError::Malformed(format!(
+                "CD arrow @{other} is not @>>>, @<<<, @VVV, @AAA, @=, @|, or @."
+            )));
+        }
+    };
+    parser.bump(); // direction char
+    let first = parse_cd_label(parser, dir)?;
+    expect_cd_dir(parser, dir)?;
+    let second = parse_cd_label(parser, dir)?;
+    expect_cd_dir(parser, dir)?;
+    Ok(MathNode::CdArrow(
+        kind,
+        first.map(Box::new),
+        second.map(Box::new),
+    ))
+}
+
+fn expect_cd_dir(parser: &mut super::Parser, dir: char) -> Result<(), ParseError> {
+    match parser.bump() {
+        Some(Token::Char(c)) if c == dir => Ok(()),
+        _ => Err(ParseError::Malformed(format!(
+            "CD arrow is missing its closing {dir}"
+        ))),
+    }
+}
+
+/// One CD label: empty (the direction char follows at once), a single
+/// token, or a braced group.
+fn parse_cd_label(parser: &mut super::Parser, dir: char) -> Result<Option<MathNode>, ParseError> {
+    parser.skip_ws();
+    match parser.peek().cloned() {
+        Some(Token::Char(c)) if c == dir => Ok(None),
+        Some(Token::BeginGroup) => {
+            let text = collect_cd_group_text(parser)?;
+            if text.trim().is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(cd_label_from_text(parser, &text)?))
+            }
+        }
+        Some(Token::Char(c)) => {
+            parser.bump();
+            Ok(Some(MathNode::Atom(c, atom_kind(c))))
+        }
+        Some(Token::Command(name)) => {
+            parser.bump();
+            Ok(Some(parser.parse_symbol_or_unknown(&name)?))
+        }
+        _ => Err(ParseError::Malformed("CD arrow label".into())),
+    }
+}
+
+/// Braced CD label text, keeping `^` / `_` (which the generic group
+/// text reader rejects) for the label parser.
+fn collect_cd_group_text(parser: &mut super::Parser) -> Result<String, ParseError> {
+    parser.skip_ws();
+    match parser.bump_raw() {
+        Some(Token::BeginGroup) => {}
+        _ => return Err(ParseError::Malformed("expected '{'".into())),
+    }
+    let mut text = String::new();
+    let mut depth = 1;
+    while depth > 0 {
+        match parser.bump_raw() {
+            None => return Err(ParseError::Malformed("unmatched '{'".into())),
+            Some(Token::BeginGroup) => {
+                depth += 1;
+                text.push('{');
+            }
+            Some(Token::EndGroup) => {
+                depth -= 1;
+                if depth > 0 {
+                    text.push('}');
+                }
+            }
+            Some(Token::Char(c)) => text.push(c),
+            Some(Token::Space) => text.push(' '),
+            Some(Token::Superscript) => text.push('^'),
+            Some(Token::Subscript) => text.push('_'),
+            Some(Token::AlignmentTab) => text.push('&'),
+            Some(Token::Command(name)) => {
+                if name.len() == 1 {
+                    text.push(name.chars().next().unwrap_or(' '));
+                } else {
+                    text.push('\\');
+                    text.push_str(&name);
+                }
+            }
+            Some(other) => {
+                return Err(ParseError::Malformed(format!(
+                    "unexpected token {other} in CD label"
+                )));
+            }
+        }
+    }
+    Ok(text)
+}
+
+/// A braced CD label's contents: letters, digits, symbols, scripts,
+/// groups, and fractions. Anything richer is an honest error rather
+/// than a guessed tree.
+fn cd_label_from_text(parser: &super::Parser, text: &str) -> Result<MathNode, ParseError> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let node = cd_label_seq(parser, &chars, &mut i, false)?;
+    if i < chars.len() {
+        return Err(ParseError::Malformed(format!(
+            "CD label `{text}` has trailing material"
+        )));
+    }
+    Ok(node)
+}
+
+fn cd_label_seq(
+    parser: &super::Parser,
+    chars: &[char],
+    i: &mut usize,
+    in_group: bool,
+) -> Result<MathNode, ParseError> {
+    let mut items: Vec<MathNode> = Vec::new();
+    while *i < chars.len() {
+        let c = chars[*i];
+        match c {
+            '}' if in_group => break,
+            ' ' | '\t' => *i += 1,
+            '{' => {
+                *i += 1;
+                items.push(cd_label_seq(parser, chars, i, true)?);
+                if *i >= chars.len() || chars[*i] != '}' {
+                    return Err(ParseError::Malformed("unmatched '{' in CD label".into()));
+                }
+                *i += 1;
+            }
+            '^' | '_' => {
+                *i += 1;
+                let base = items
+                    .pop()
+                    .ok_or_else(|| ParseError::Malformed("CD label script with no base".into()))?;
+                let script = cd_label_arg(parser, chars, i)?;
+                items.push(if c == '^' {
+                    MathNode::Superscript(Box::new(base), Box::new(script))
+                } else {
+                    MathNode::Subscript(Box::new(base), Box::new(script))
+                });
+            }
+            '\\' => {
+                *i += 1;
+                let start = *i;
+                while *i < chars.len() && chars[*i].is_ascii_alphabetic() {
+                    *i += 1;
+                }
+                if start == *i {
+                    return Err(ParseError::Malformed("CD label control sequence".into()));
+                }
+                let name: String = chars[start..*i].iter().collect();
+                match name.as_str() {
+                    "frac" | "dfrac" | "tfrac" => {
+                        let style = match name.as_str() {
+                            "dfrac" => FracStyle::Dfrac,
+                            "tfrac" => FracStyle::Tfrac,
+                            _ => FracStyle::Frac,
+                        };
+                        let num = cd_label_arg(parser, chars, i)?;
+                        let den = cd_label_arg(parser, chars, i)?;
+                        items.push(MathNode::Fraction(style, Box::new(num), Box::new(den)));
+                    }
+                    _ => items.push(parser.parse_symbol_or_unknown(&name)?),
+                }
+            }
+            _ => {
+                *i += 1;
+                items.push(MathNode::Atom(c, atom_kind(c)));
+            }
+        }
+    }
+    Ok(match items.len() {
+        0 => MathNode::Row(Vec::new()),
+        1 => items.pop().unwrap_or(MathNode::Row(Vec::new())),
+        _ => MathNode::Row(items),
+    })
+}
+
+fn cd_label_arg(
+    parser: &super::Parser,
+    chars: &[char],
+    i: &mut usize,
+) -> Result<MathNode, ParseError> {
+    while *i < chars.len() && chars[*i] == ' ' {
+        *i += 1;
+    }
+    if *i >= chars.len() {
+        return Err(ParseError::Malformed("CD label argument missing".into()));
+    }
+    if chars[*i] == '{' {
+        *i += 1;
+        let node = cd_label_seq(parser, chars, i, true)?;
+        if *i >= chars.len() || chars[*i] != '}' {
+            return Err(ParseError::Malformed("unmatched '{' in CD label".into()));
+        }
+        *i += 1;
+        Ok(node)
+    } else {
+        // One token: reuse the sequence reader on a single character
+        // (or one control sequence) by bounding the slice.
+        let start = *i;
+        if chars[*i] == '\\' {
+            *i += 1;
+            while *i < chars.len() && chars[*i].is_ascii_alphabetic() {
+                *i += 1;
+            }
+        } else {
+            *i += 1;
+        }
+        let text: String = chars[start..*i].iter().collect();
+        cd_label_from_text(parser, &text)
+    }
+}
+
 fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
     let name = parser.collect_group_text()?;
     let style = match name.as_str() {
@@ -2335,6 +2611,7 @@ fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
         "Bmatrix*" => MatrixStyle::BBmatrixStar,
         "vmatrix*" => MatrixStyle::VmatrixStar,
         "Vmatrix*" => MatrixStyle::VVmatrixStar,
+        "CD" => MatrixStyle::Cd,
         other => {
             return Err(ParseError::Unsupported(format!("environment {other}")));
         }

@@ -463,6 +463,9 @@ pub enum MatrixStyle {
     VmatrixStar,
     /// `{Vmatrix*}`: see [`MatrixStyle::MatrixStar`].
     VVmatrixStar,
+    /// `{CD}`: amscd commutative diagram. Arrow cells are
+    /// [`MathNode::CdArrow`].
+    Cd,
 }
 
 impl MatrixStyle {
@@ -503,6 +506,7 @@ impl MatrixStyle {
             Self::BBmatrixStar => "Bmatrix*",
             Self::VmatrixStar => "vmatrix*",
             Self::VVmatrixStar => "Vmatrix*",
+            Self::Cd => "CD",
         }
     }
 
@@ -934,6 +938,49 @@ impl LimitsMode {
     }
 }
 
+/// Which arrow an amscd `CD` cell holds (`@>>>`, `@VVV`, `@=`, …).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CdArrowKind {
+    /// `@>>>` (labels above, then below)
+    Right,
+    /// `@<<<` (labels above, then below)
+    Left,
+    /// `@VVV` (labels left, then right)
+    Down,
+    /// `@AAA` (labels left, then right)
+    Up,
+    /// `@=` (double horizontal line, no labels)
+    Equal,
+    /// `@|` (double vertical line, no labels)
+    Parallel,
+    /// `@.` (empty cell)
+    Empty,
+}
+
+impl CdArrowKind {
+    fn gold(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Left => "left",
+            Self::Down => "down",
+            Self::Up => "up",
+            Self::Equal => "equal",
+            Self::Parallel => "parallel",
+            Self::Empty => "empty",
+        }
+    }
+
+    fn dir_char(self) -> Option<char> {
+        match self {
+            Self::Right => Some('>'),
+            Self::Left => Some('<'),
+            Self::Down => Some('V'),
+            Self::Up => Some('A'),
+            Self::Equal | Self::Parallel | Self::Empty => None,
+        }
+    }
+}
+
 /// Typed math-mode syntax tree.
 ///
 /// Produced by [`crate::parse()`]. [`MathNode::gold`] is the gold-stable debug form.
@@ -1002,6 +1049,9 @@ pub enum MathNode {
     /// `\multicolumn{n}{spec}{body}`: an array cell spanning `n`
     /// columns, aligned (and ruled) as `spec` says.
     Multicolumn(usize, Vec<ColSpec>, Box<MathNode>),
+    /// An amscd `CD` arrow cell with its two labels (above/below for
+    /// horizontal arrows, left/right for vertical ones).
+    CdArrow(CdArrowKind, Option<Box<MathNode>>, Option<Box<MathNode>>),
     /// `\intertext{...}`
     Intertext(Box<MathNode>),
     /// `\sum` with optional lower / upper limits.
@@ -1141,6 +1191,10 @@ impl MathNode {
                 }
             }
             Self::Tag { body, .. } => push_box(out, body),
+            Self::CdArrow(_, first, second) => {
+                push_opt(out, first);
+                push_opt(out, second);
+            }
             Self::Sum(lower, upper) | Self::Product(lower, upper) => {
                 push_opt(out, lower);
                 push_opt(out, upper);
@@ -1259,6 +1313,11 @@ enum Finish {
         has_sup: bool,
     },
     Multicolumn(usize, Vec<ColSpec>),
+    CdArrow {
+        kind: CdArrowKind,
+        has_first: bool,
+        has_second: bool,
+    },
 }
 
 enum PairKind {
@@ -1520,6 +1579,19 @@ fn schedule_clone<'a>(
             tasks.push(CloneTask::Finish(Finish::Multicolumn(*span, spec.clone())));
             tasks.push(CloneTask::Node(body));
         }
+        MathNode::CdArrow(kind, first, second) => {
+            tasks.push(CloneTask::Finish(Finish::CdArrow {
+                kind: *kind,
+                has_first: first.is_some(),
+                has_second: second.is_some(),
+            }));
+            if let Some(second) = second {
+                tasks.push(CloneTask::Node(second));
+            }
+            if let Some(first) = first {
+                tasks.push(CloneTask::Node(first));
+            }
+        }
     }
 }
 
@@ -1772,6 +1844,15 @@ fn finish_clone(finish: Finish, done: &mut Vec<MathNode>) {
         Finish::Multicolumn(span, spec) => {
             let body = Box::new(pop_node(done));
             done.push(MathNode::Multicolumn(span, spec, body));
+        }
+        Finish::CdArrow {
+            kind,
+            has_first,
+            has_second,
+        } => {
+            let second = has_second.then(|| Box::new(pop_node(done)));
+            let first = has_first.then(|| Box::new(pop_node(done)));
+            done.push(MathNode::CdArrow(kind, first, second));
         }
         Finish::Matrix { style, cols, rows } => {
             let n = matrix_child_count(&rows);
@@ -2112,6 +2193,13 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
         MathNode::Hline => gold_text(buf, "(hline)"),
         MathNode::Cline(a, b) => gold_text(buf, format!("(cline {a} {b})")),
         MathNode::Hdashline => gold_text(buf, "(hdashline)"),
+        MathNode::CdArrow(kind, first, second) => {
+            gold_text(buf, format!("(cdarrow {} ", kind.gold()));
+            gold_opt(buf, first);
+            gold_text(buf, " ");
+            gold_opt(buf, second);
+            gold_text(buf, ")");
+        }
         MathNode::Multicolumn(span, spec, body) => {
             let mut head = format!("(multicolumn {span} ");
             for c in spec {
@@ -2567,6 +2655,7 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
         MathNode::Hline => write_cmd(out, "hline"),
         MathNode::Cline(a, b) => write_cline(out, *a, *b),
         MathNode::Hdashline => write_cmd(out, "hdashline"),
+        MathNode::CdArrow(kind, first, second) => write_cd_arrow(out, *kind, first, second),
         MathNode::Multicolumn(span, spec, body) => {
             write_cmd(out, "multicolumn");
             out.push('{');
@@ -3233,6 +3322,39 @@ fn write_script_arg<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
         MathNode::Color(..) => out.node(node),
         _ if bare_arg(node) => out.node(node),
         _ => write_group(out, node),
+    }
+}
+
+fn write_cd_arrow<'a>(
+    out: &mut LatexBuf<'a>,
+    kind: CdArrowKind,
+    first: &'a Option<Box<MathNode>>,
+    second: &'a Option<Box<MathNode>>,
+) {
+    out.push('@');
+    match kind.dir_char() {
+        Some(dir) => {
+            out.push(dir);
+            write_cd_label(out, first);
+            out.push(dir);
+            write_cd_label(out, second);
+            out.push(dir);
+        }
+        None => out.push(match kind {
+            CdArrowKind::Equal => '=',
+            CdArrowKind::Parallel => '|',
+            _ => '.',
+        }),
+    }
+}
+
+fn write_cd_label<'a>(out: &mut LatexBuf<'a>, label: &'a Option<Box<MathNode>>) {
+    let Some(label) = label else { return };
+    match &**label {
+        // A single atom or symbol prints bare, as written; anything
+        // larger needs its braces to stay one label.
+        MathNode::Atom(_, _) | MathNode::Symbol(_) => out.node(label),
+        _ => write_group(out, label),
     }
 }
 

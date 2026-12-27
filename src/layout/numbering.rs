@@ -239,7 +239,10 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
             }
             stack.push(Collect::Node(base));
         }
-        MathNode::Sum(lo, hi) | MathNode::Product(lo, hi) | MathNode::Integral(_, lo, hi) => {
+        MathNode::Sum(lo, hi)
+        | MathNode::Product(lo, hi)
+        | MathNode::Integral(_, lo, hi)
+        | MathNode::CdArrow(_, lo, hi) => {
             if let Some(hi) = hi {
                 stack.push(Collect::Node(hi));
             }

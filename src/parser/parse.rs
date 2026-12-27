@@ -287,6 +287,8 @@ pub(crate) struct Stop {
     right: bool,
     end_env: bool,
     rbracket: bool,
+    /// amscd `CD`: an `@` arrow starts the next cell, like `&`.
+    cd_at: bool,
 }
 
 impl Stop {
@@ -298,6 +300,7 @@ impl Stop {
             right: false,
             end_env: false,
             rbracket: false,
+            cd_at: false,
         }
     }
 
@@ -311,6 +314,7 @@ impl Stop {
             Token::Command(s) if s == "right" && self.right => true,
             Token::Command(s) if s == "end" && self.end_env => true,
             Token::Char(']') if self.rbracket => true,
+            Token::Char('@') if self.cd_at => true,
             _ => false,
         }
     }
@@ -328,6 +332,13 @@ impl Stop {
             cr: true,
             end_env: true,
             ..Self::eof()
+        }
+    }
+
+    fn cd_cell() -> Self {
+        Self {
+            cd_at: true,
+            ..Self::cell()
         }
     }
 

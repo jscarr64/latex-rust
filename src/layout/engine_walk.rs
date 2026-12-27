@@ -445,6 +445,14 @@ impl Engine<'_> {
                 jobs.push(tree(body, MathStyle::Text));
             }
             MathNode::Multicolumn(_, _, body) => jobs.push(tree(body, style)),
+            MathNode::CdArrow(_, first, second) => {
+                if let Some(first) = first {
+                    jobs.push(tree(first, MathStyle::Script));
+                }
+                if let Some(second) = second {
+                    jobs.push(tree(second, MathStyle::Script));
+                }
+            }
             MathNode::Accent(base, kind) => {
                 let nucleus = if is_tex_accent(*kind) {
                     style.cramp()
@@ -609,6 +617,28 @@ impl Engine<'_> {
                         EnvRow::Cells { cells, .. } => {
                             for cell in cells {
                                 jobs.push(tree(cell, cell_style));
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            MatrixStyle::Cd => {
+                if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
+                    return Ok(());
+                }
+                for row in rows {
+                    if let EnvRow::Cells { cells, .. } = row {
+                        for cell in cells {
+                            if let MathNode::CdArrow(_, first, second) = cell {
+                                if let Some(first) = first {
+                                    jobs.push(tree(first, MathStyle::Script));
+                                }
+                                if let Some(second) = second {
+                                    jobs.push(tree(second, MathStyle::Script));
+                                }
+                            } else {
+                                jobs.push(tree(cell, MathStyle::Text));
                             }
                         }
                     }

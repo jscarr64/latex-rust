@@ -12,9 +12,9 @@ mod text;
 mod token;
 
 pub use ast::{
-    AccentKind, AdjustKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber, FracStyle,
-    IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextItem, TextRun,
-    TextStyle,
+    AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber,
+    FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextItem,
+    TextRun, TextStyle,
 };
 pub use parse::{
     parse, parse_with_colors, parse_with_options, ParseOptions, DEFAULT_MAX_NESTING_DEPTH,
