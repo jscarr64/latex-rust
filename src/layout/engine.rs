@@ -2431,12 +2431,12 @@ impl Engine<'_> {
             MatrixStyle::Align
             | MatrixStyle::AlignStar
             | MatrixStyle::Alignat
-            | MatrixStyle::AlignatStar => self.align_env(rows, body_style, true, false),
+            | MatrixStyle::AlignatStar => self.align_env(rows, body_style, AlignKind::Numbered),
             MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => {
-                self.align_env(rows, body_style, true, true)
+                self.align_env(rows, body_style, AlignKind::Eqnarray)
             }
             MatrixStyle::Aligned | MatrixStyle::Alignedat => self.amsmath_aligned(rows, body_style),
-            MatrixStyle::Split => self.align_env(rows, body_style, false, false),
+            MatrixStyle::Split => self.align_env(rows, body_style, AlignKind::Unnumbered),
             MatrixStyle::Gather | MatrixStyle::GatherStar => self.gather_env(rows, body_style),
             MatrixStyle::Gathered => self.gathered_env(rows, body_style),
             MatrixStyle::Multline | MatrixStyle::MultlineStar => {
@@ -2555,7 +2555,7 @@ impl Engine<'_> {
 
     fn amsmath_aligned(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
         if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
-            return self.align_env(rows, style, false, false);
+            return self.align_env(rows, style, AlignKind::Unnumbered);
         }
 
         let mut cells = Vec::with_capacity(rows.len());
@@ -2778,13 +2778,7 @@ impl Engine<'_> {
         Ok(shifted_hpack(children))
     }
 
-    fn align_env(
-        &self,
-        rows: &[EnvRow],
-        style: MathStyle,
-        numbered: bool,
-        eqnarray: bool,
-    ) -> Result<Item, Error> {
+    fn align_env(&self, rows: &[EnvRow], style: MathStyle, kind: AlignKind) -> Result<Item, Error> {
         let mut math_rows: Vec<Vec<MathBox>> = Vec::new();
         let mut nums: Vec<Option<MathBox>> = Vec::new();
         let mut extras: Vec<RowKind> = Vec::new();
@@ -2805,7 +2799,7 @@ impl Engine<'_> {
                     ncols = ncols.max(rboxes.len());
                     math_rows.push(rboxes);
                     extras.push(RowKind::Cells);
-                    if numbered {
+                    if kind.numbered() {
                         nums.push(match self.take_number() {
                             Some(s) => Some(self.number_box(&s, MathStyle::Text)?),
                             None => None,
@@ -2814,7 +2808,7 @@ impl Engine<'_> {
                 }
             }
         }
-        self.finish_align(math_rows, nums, extras, ncols, style, numbered, eqnarray)
+        self.finish_align(math_rows, nums, extras, ncols, style, kind)
     }
 
     fn finish_align(
@@ -2824,8 +2818,7 @@ impl Engine<'_> {
         extras: Vec<RowKind>,
         ncols: usize,
         style: MathStyle,
-        numbered: bool,
-        eqnarray: bool,
+        kind: AlignKind,
     ) -> Result<Item, Error> {
         let mut col_w = vec![Dim::zero(); ncols];
         for row in &math_rows {
@@ -2857,7 +2850,7 @@ impl Engine<'_> {
                     let mut parts = Vec::new();
                     let row = pad_row(math_rows[mi].clone(), ncols);
                     for (j, cell) in row.into_iter().enumerate() {
-                        if eqnarray {
+                        if kind == AlignKind::Eqnarray {
                             // eqnarray is one rcl triple: right, centred
                             // relation, left, with the pair separation
                             // around the relation column.
@@ -2883,7 +2876,7 @@ impl Engine<'_> {
                         }
                     }
                     let mut body = MathBox::hpack(parts);
-                    if numbered {
+                    if kind.numbered() {
                         body = self.attach_number(body, nums[mi].clone(), style);
                     }
                     packed.push(body);
@@ -3091,8 +3084,8 @@ impl Engine<'_> {
     fn cd_env(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
         let data = data_cells(rows)?;
         enum Cell {
-            Object(MathBox),
-            Arrow(CdArrowKind, Option<MathBox>, Option<MathBox>),
+            Object(Box<MathBox>),
+            Arrow(Box<(CdArrowKind, Option<MathBox>, Option<MathBox>)>),
         }
         let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(data.len());
         for row in &data {
@@ -3109,14 +3102,14 @@ impl Engine<'_> {
                     } else {
                         None
                     };
-                    cells.push(Cell::Arrow(*kind, first, second));
+                    cells.push(Cell::Arrow(Box::new((*kind, first, second))));
                 } else {
                     if contains_multicolumn(cell) {
                         return Err(Error::Unsupported {
                             what: "multicolumn in CD".into(),
                         });
                     }
-                    cells.push(Cell::Object(self.take_box()?));
+                    cells.push(Cell::Object(Box::new(self.take_box()?)));
                 }
             }
             grid.push(cells);
@@ -3133,34 +3126,37 @@ impl Engine<'_> {
             for (j, cell) in row.iter().enumerate() {
                 let w = match cell {
                     Cell::Object(bx) => bx.width.clone(),
-                    Cell::Arrow(kind, first, second) => match kind {
-                        CdArrowKind::Right | CdArrowKind::Left | CdArrowKind::Equal => {
-                            let mut w = &em * &Dim::from_i64(2);
-                            for label in [first, second].into_iter().flatten() {
-                                w = w.max(&label.width);
+                    Cell::Arrow(arrow) => {
+                        let (kind, first, second) = &**arrow;
+                        match kind {
+                            CdArrowKind::Right | CdArrowKind::Left | CdArrowKind::Equal => {
+                                let mut w = &em * &Dim::from_i64(2);
+                                for label in [first, second].into_iter().flatten() {
+                                    w = w.max(&label.width);
+                                }
+                                w
                             }
-                            w
-                        }
-                        CdArrowKind::Down | CdArrowKind::Up => {
-                            let mut w = self
-                                .glyph(
-                                    if *kind == CdArrowKind::Down {
-                                        '↓'
-                                    } else {
-                                        '↑'
-                                    },
-                                    style,
-                                )?
-                                .width
-                                .clone();
-                            for label in [first, second].into_iter().flatten() {
-                                w = &w + &thin + &label.width;
+                            CdArrowKind::Down | CdArrowKind::Up => {
+                                let mut w = self
+                                    .glyph(
+                                        if *kind == CdArrowKind::Down {
+                                            '↓'
+                                        } else {
+                                            '↑'
+                                        },
+                                        style,
+                                    )?
+                                    .width
+                                    .clone();
+                                for label in [first, second].into_iter().flatten() {
+                                    w = &w + &thin + &label.width;
+                                }
+                                w
                             }
-                            w
+                            CdArrowKind::Parallel => self.glyph('‖', style)?.width.clone(),
+                            CdArrowKind::Empty => Dim::zero(),
                         }
-                        CdArrowKind::Parallel => self.glyph('‖', style)?.width.clone(),
-                        CdArrowKind::Empty => Dim::zero(),
-                    },
+                    }
                 };
                 col_w[j] = col_w[j].max(&w);
             }
@@ -3173,7 +3169,8 @@ impl Engine<'_> {
             for cell in row {
                 match cell {
                     Cell::Object(bx) => span = span.max(&(&bx.height + &bx.depth)),
-                    Cell::Arrow(_, first, second) => {
+                    Cell::Arrow(arrow) => {
+                        let (_, first, second) = &**arrow;
                         for label in [first, second].into_iter().flatten() {
                             span = span.max(&(&label.height + &label.depth));
                         }
@@ -3187,63 +3184,66 @@ impl Engine<'_> {
             let mut cells = Vec::with_capacity(row.len());
             for (j, cell) in row.into_iter().enumerate() {
                 let bx = match cell {
-                    Cell::Object(bx) => bx,
-                    Cell::Arrow(kind, first, second) => match kind {
-                        CdArrowKind::Right | CdArrowKind::Left => {
-                            let (left, right) = if kind == CdArrowKind::Right {
-                                (None, Some('→'))
-                            } else {
-                                (Some('←'), None)
-                            };
-                            let arrow = self.arrow_fill(left, right, '−', &col_w[j], style)?;
-                            self.limits_around(arrow, first, second, style).bx
-                        }
-                        CdArrowKind::Equal => {
-                            // Two rules centred on the axis.
-                            let thick = self.params.fraction_rule_thickness.clone()
-                                * self.params.scale(style);
-                            let half = &thick / &Dim::from_i64(2);
-                            let offset = &axis + &(&thick * &Dim::ratio(3, 2));
-                            let bar = |shift: Dim| {
-                                MathBox::rule(col_w[j].clone(), half.clone(), half.clone())
-                                    .with_shift(shift)
-                            };
-                            MathBox {
-                                width: col_w[j].clone(),
-                                height: &offset + &half,
-                                depth: (&thick * &Dim::ratio(3, 2) - &axis).clamp_nonneg(),
-                                italic: Dim::zero(),
-                                shift: Dim::zero(),
-                                content: BoxContent::Overlap(vec![
-                                    bar(offset),
-                                    bar(&axis - &(&thick * &Dim::ratio(3, 2))),
-                                ]),
+                    Cell::Object(bx) => *bx,
+                    Cell::Arrow(arrow) => {
+                        let (kind, first, second) = *arrow;
+                        match kind {
+                            CdArrowKind::Right | CdArrowKind::Left => {
+                                let (left, right) = if kind == CdArrowKind::Right {
+                                    (None, Some('→'))
+                                } else {
+                                    (Some('←'), None)
+                                };
+                                let arrow = self.arrow_fill(left, right, '−', &col_w[j], style)?;
+                                self.limits_around(arrow, first, second, style).bx
                             }
-                        }
-                        CdArrowKind::Down | CdArrowKind::Up | CdArrowKind::Parallel => {
-                            let ch = match kind {
-                                CdArrowKind::Down => '↓',
-                                CdArrowKind::Up => '↑',
-                                _ => '‖',
-                            };
-                            let arrow = self.sized_glyph(ch, &row_span[i], style)?;
-                            let arrow = self.center_delimiter(arrow, &axis);
-                            let mut parts = Vec::new();
-                            if let Some(label) = first {
-                                let shift = &axis - &(&label.height / &Dim::from_i64(2));
-                                parts.push(label.with_shift(shift));
-                                parts.push(MathBox::kern(thin.clone()));
+                            CdArrowKind::Equal => {
+                                // Two rules centred on the axis.
+                                let thick = self.params.fraction_rule_thickness.clone()
+                                    * self.params.scale(style);
+                                let half = &thick / &Dim::from_i64(2);
+                                let offset = &axis + &(&thick * &Dim::ratio(3, 2));
+                                let bar = |shift: Dim| {
+                                    MathBox::rule(col_w[j].clone(), half.clone(), half.clone())
+                                        .with_shift(shift)
+                                };
+                                MathBox {
+                                    width: col_w[j].clone(),
+                                    height: &offset + &half,
+                                    depth: (&thick * &Dim::ratio(3, 2) - &axis).clamp_nonneg(),
+                                    italic: Dim::zero(),
+                                    shift: Dim::zero(),
+                                    content: BoxContent::Overlap(vec![
+                                        bar(offset),
+                                        bar(&axis - &(&thick * &Dim::ratio(3, 2))),
+                                    ]),
+                                }
                             }
-                            parts.push(arrow);
-                            if let Some(label) = second {
-                                parts.push(MathBox::kern(thin.clone()));
-                                let shift = &axis - &(&label.height / &Dim::from_i64(2));
-                                parts.push(label.with_shift(shift));
+                            CdArrowKind::Down | CdArrowKind::Up | CdArrowKind::Parallel => {
+                                let ch = match kind {
+                                    CdArrowKind::Down => '↓',
+                                    CdArrowKind::Up => '↑',
+                                    _ => '‖',
+                                };
+                                let arrow = self.sized_glyph(ch, &row_span[i], style)?;
+                                let arrow = self.center_delimiter(arrow, &axis);
+                                let mut parts = Vec::new();
+                                if let Some(label) = first {
+                                    let shift = &axis - &(&label.height / &Dim::from_i64(2));
+                                    parts.push(label.with_shift(shift));
+                                    parts.push(MathBox::kern(thin.clone()));
+                                }
+                                parts.push(arrow);
+                                if let Some(label) = second {
+                                    parts.push(MathBox::kern(thin.clone()));
+                                    let shift = &axis - &(&label.height / &Dim::from_i64(2));
+                                    parts.push(label.with_shift(shift));
+                                }
+                                shifted_hpack(parts)
                             }
-                            shifted_hpack(parts)
+                            CdArrowKind::Empty => MathBox::empty(),
                         }
-                        CdArrowKind::Empty => MathBox::empty(),
-                    },
+                    }
                 };
                 cells.push(bx);
             }
@@ -3828,6 +3828,21 @@ fn shifted_hpack(children: Vec<MathBox>) -> MathBox {
         italic: Dim::zero(),
         shift: Dim::zero(),
         content: BoxContent::HList(children),
+    }
+}
+
+/// Which alignment layout `finish_align` packs: rl pairs with or
+/// without per-row numbers, or eqnarray's rcl triple (numbered).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AlignKind {
+    Numbered,
+    Unnumbered,
+    Eqnarray,
+}
+
+impl AlignKind {
+    fn numbered(self) -> bool {
+        self != Self::Unnumbered
     }
 }
 

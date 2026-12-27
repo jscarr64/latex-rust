@@ -4,7 +4,7 @@
 //! and handed back through [`Engine::take_box`], so a chain of any depth the
 //! parser accepts stays on the heap.
 
-use super::{is_tex_accent, ArenaNode, Engine, Item, RowKind};
+use super::{is_tex_accent, AlignKind, ArenaNode, Engine, Item, RowKind};
 use crate::error::Error;
 use crate::layout::{MathBox, MathStyle};
 use crate::parser::{EnvRow, MathNode, MatrixStyle, SpaceKind, TextItem, TextRun};
@@ -44,8 +44,7 @@ enum Step<'a> {
 struct AlignWalk<'a> {
     rows: &'a [EnvRow],
     style: MathStyle,
-    numbered: bool,
-    eqnarray: bool,
+    kind: AlignKind,
     depth: usize,
     index: usize,
     /// `0` schedules the current row. `1` consumes that row's boxes.
@@ -235,25 +234,24 @@ impl Engine<'_> {
         };
         // Starred forms take the numbered path too: the numbering pass
         // gives them no auto number, only an explicit \tag.
-        let (numbered, eqnarray) = match ms {
+        let kind = match ms {
             MatrixStyle::Align
             | MatrixStyle::AlignStar
             | MatrixStyle::Alignat
-            | MatrixStyle::AlignatStar => (true, false),
-            MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => (true, true),
-            MatrixStyle::Split => (false, false),
+            | MatrixStyle::AlignatStar => AlignKind::Numbered,
+            MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => AlignKind::Eqnarray,
+            MatrixStyle::Split => AlignKind::Unnumbered,
             MatrixStyle::Aligned | MatrixStyle::Alignedat
                 if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) =>
             {
-                (false, false)
+                AlignKind::Unnumbered
             }
             _ => return None,
         };
         Some(AlignWalk {
             rows,
             style: body,
-            numbered,
-            eqnarray,
+            kind,
             depth,
             index: 0,
             phase: 0,
@@ -279,8 +277,7 @@ impl Engine<'_> {
                     walk.extras,
                     walk.ncols,
                     walk.style,
-                    walk.numbered,
-                    walk.eqnarray,
+                    walk.kind,
                 )?);
                 return Ok(());
             }
@@ -354,7 +351,7 @@ impl Engine<'_> {
                 walk.ncols = walk.ncols.max(rboxes.len());
                 walk.math_rows.push(rboxes);
                 walk.extras.push(RowKind::Cells);
-                if walk.numbered {
+                if walk.kind != AlignKind::Unnumbered {
                     let num = match self.take_number() {
                         Some(text) => Some(self.number_box(&text, MathStyle::Text)?),
                         None => None,
