@@ -1594,6 +1594,7 @@ fn finish_begin(parser: &mut super::Parser, st: &mut BeginState) -> Result<Step,
             Some(st.colspec.len().saturating_mul(2))
         }
         MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => Some(3),
+        MatrixStyle::Subarray => Some(1),
         _ => None,
     };
     if let Some(max) = max_cells {
@@ -1609,7 +1610,10 @@ fn finish_begin(parser: &mut super::Parser, st: &mut BeginState) -> Result<Step,
             }
         }
     }
-    if matches!(st.style, MatrixStyle::Cases) {
+    if matches!(
+        st.style,
+        MatrixStyle::Cases | MatrixStyle::Dcases | MatrixStyle::Rcases
+    ) {
         parser.cases_depth = parser.cases_depth.saturating_sub(1);
     }
     Ok(Step::Done(MathNode::Matrix(
@@ -2263,12 +2267,17 @@ fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
         "alignedat" => MatrixStyle::Alignedat,
         "eqnarray" => MatrixStyle::Eqnarray,
         "eqnarray*" => MatrixStyle::EqnarrayStar,
+        "dcases" => MatrixStyle::Dcases,
+        "rcases" => MatrixStyle::Rcases,
+        "darray" => MatrixStyle::Darray,
+        "smallmatrix" => MatrixStyle::Smallmatrix,
+        "subarray" => MatrixStyle::Subarray,
         other => {
             return Err(ParseError::Unsupported(format!("environment {other}")));
         }
     };
     let colspec = match style {
-        MatrixStyle::Array => {
+        MatrixStyle::Array | MatrixStyle::Darray => {
             let preamble = parser.collect_group_text()?;
             parse_colspec(&preamble)?
         }
@@ -2286,9 +2295,25 @@ fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
             }
             vec![ColSpec::Center; pairs]
         }
+        // amsmath subarray takes exactly {c} or {l}.
+        MatrixStyle::Subarray => {
+            let arg = parser.collect_group_text()?;
+            match arg.trim() {
+                "c" => vec![ColSpec::Center],
+                "l" => vec![ColSpec::Left],
+                other => {
+                    return Err(ParseError::Malformed(format!(
+                        "subarray alignment `{other}` is not c or l"
+                    )));
+                }
+            }
+        }
         _ => Vec::new(),
     };
-    if matches!(style, MatrixStyle::Cases) {
+    if matches!(
+        style,
+        MatrixStyle::Cases | MatrixStyle::Dcases | MatrixStyle::Rcases
+    ) {
         parser.cases_depth = parser.cases_depth.saturating_add(1);
     }
     Ok(Classified::Cmd(Cmd::Begin(Box::new(BeginState {

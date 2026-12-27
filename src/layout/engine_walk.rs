@@ -591,14 +591,21 @@ impl Engine<'_> {
                 self.push_equation(rows, body, jobs);
                 Ok(())
             }
-            MatrixStyle::Array => {
+            MatrixStyle::Array | MatrixStyle::Darray => {
+                // darray cells are display style; array cells take the
+                // surrounding style.
+                let cell_style = if ms == MatrixStyle::Darray {
+                    MathStyle::Display
+                } else {
+                    body
+                };
                 for row in rows {
                     match row {
                         EnvRow::Hline => {}
                         EnvRow::Intertext(body) => jobs.push(tree(body, MathStyle::Text)),
                         EnvRow::Cells { cells, .. } => {
                             for cell in cells {
-                                jobs.push(tree(cell, body));
+                                jobs.push(tree(cell, cell_style));
                             }
                         }
                     }
@@ -606,19 +613,30 @@ impl Engine<'_> {
                 Ok(())
             }
             MatrixStyle::Cases
+            | MatrixStyle::Dcases
+            | MatrixStyle::Rcases
             | MatrixStyle::Matrix
             | MatrixStyle::Pmatrix
             | MatrixStyle::Bmatrix
             | MatrixStyle::Vmatrix
             | MatrixStyle::VVmatrix
-            | MatrixStyle::BBmatrix => {
+            | MatrixStyle::BBmatrix
+            | MatrixStyle::Smallmatrix
+            | MatrixStyle::Subarray => {
                 if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
                     return Ok(());
                 }
+                // dcases: display cells. smallmatrix / subarray: script
+                // cells. The rest of the matrix family: text cells.
+                let cell_style = match ms {
+                    MatrixStyle::Dcases => MathStyle::Display,
+                    MatrixStyle::Smallmatrix | MatrixStyle::Subarray => MathStyle::Script,
+                    _ => MathStyle::Text,
+                };
                 for row in rows {
                     if let EnvRow::Cells { cells, .. } = row {
                         for cell in cells {
-                            jobs.push(tree(cell, MathStyle::Text));
+                            jobs.push(tree(cell, cell_style));
                         }
                     }
                 }

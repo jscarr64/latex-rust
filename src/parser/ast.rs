@@ -437,6 +437,18 @@ pub enum MatrixStyle {
     Eqnarray,
     /// `{eqnarray*}`: `eqnarray` with no auto numbers.
     EqnarrayStar,
+    /// `{dcases}`: `cases` with display-style cells (mathtools).
+    Dcases,
+    /// `{rcases}`: `cases` with the brace on the right (mathtools).
+    Rcases,
+    /// `{darray}`: `array` with display-style cells (mathtools).
+    /// The `colspec` is the preamble, as for `array`.
+    Darray,
+    /// `{smallmatrix}`: script-style matrix with no delimiters.
+    Smallmatrix,
+    /// `{subarray}`: script-style single column; the `colspec` holds
+    /// the one alignment (`c` or `l`) from the `{c}` / `{l}` argument.
+    Subarray,
 }
 
 impl MatrixStyle {
@@ -466,6 +478,11 @@ impl MatrixStyle {
             Self::Alignedat => "alignedat",
             Self::Eqnarray => "eqnarray",
             Self::EqnarrayStar => "eqnarray*",
+            Self::Dcases => "dcases",
+            Self::Rcases => "rcases",
+            Self::Darray => "darray",
+            Self::Smallmatrix => "smallmatrix",
+            Self::Subarray => "subarray",
         }
     }
 
@@ -3139,7 +3156,7 @@ fn write_matrix<'a>(
         out.push('{');
         out.push_str(&spec.len().to_string());
         out.push('}');
-    } else if matches!(style, MatrixStyle::Array) || !spec.is_empty() {
+    } else if matches!(style, MatrixStyle::Array | MatrixStyle::Darray) || !spec.is_empty() {
         out.push('{');
         for col in spec {
             out.push(col.gold());

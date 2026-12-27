@@ -2418,9 +2418,12 @@ impl Engine<'_> {
             MatrixStyle::Equation | MatrixStyle::EquationStar => {
                 self.equation_env(rows, body_style)
             }
-            MatrixStyle::Array => self.array_env(spec, rows, body_style),
-            MatrixStyle::Cases => self.cases_env(rows, body_style),
-            _ => self.centered_matrix(style_m, rows, body_style),
+            MatrixStyle::Array | MatrixStyle::Darray => self.array_env(spec, rows, body_style),
+            MatrixStyle::Cases | MatrixStyle::Rcases => self.cases_env(style_m, rows, body_style),
+            // dcases cells are display style (walk plans them so); the
+            // brace and axis follow display too.
+            MatrixStyle::Dcases => self.cases_env(style_m, rows, MathStyle::Display),
+            _ => self.centered_matrix(style_m, spec, rows, body_style),
         }
     }
 
@@ -2430,6 +2433,7 @@ impl Engine<'_> {
     fn centered_matrix(
         &self,
         style_m: MatrixStyle,
+        spec: &[ColSpec],
         rows: &[EnvRow],
         style: MathStyle,
     ) -> Result<Item, Error> {
@@ -2437,16 +2441,35 @@ impl Engine<'_> {
 
         let cells = self.layout_environment_rows(&data, MathStyle::Text)?;
 
-        let column_gap = self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2);
+        // smallmatrix / subarray rows are script style (walk plans them
+        // so): a thin space between smallmatrix columns, and the row
+        // strut / baseline scaled to script size. subarray is one
+        // column aligned as its {c} / {l} argument says.
+        let script = matches!(style_m, MatrixStyle::Smallmatrix | MatrixStyle::Subarray);
+        let column_gap = if style_m == MatrixStyle::Smallmatrix {
+            self.params.mu(MathStyle::Script) * Dim::from_i64(3)
+        } else if style_m == MatrixStyle::Subarray {
+            Dim::zero()
+        } else {
+            self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2)
+        };
+        let align = if style_m == MatrixStyle::Subarray {
+            spec.first().copied().unwrap_or(ColSpec::Center)
+        } else {
+            ColSpec::Center
+        };
 
-        let baseline_skip = self.tex_points_in_root_em(TEX_BASELINE_SKIP_PT);
+        let mut baseline_skip = self.tex_points_in_root_em(TEX_BASELINE_SKIP_PT);
+        if script {
+            baseline_skip = &baseline_skip * &self.params.scale(MathStyle::Script);
+        }
         let line_skip = self.tex_points_in_root_em(TEX_LINE_SKIP_PT);
 
         let packed_rows = self.build_amsmath_rows(
             cells,
             &column_gap,
             &baseline_skip,
-            |_| ColSpec::Center,
+            |_| align,
             |column| column > 0,
         );
 
@@ -2462,7 +2485,12 @@ impl Engine<'_> {
         })
     }
 
-    fn cases_env(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
+    fn cases_env(
+        &self,
+        style_m: MatrixStyle,
+        rows: &[EnvRow],
+        style: MathStyle,
+    ) -> Result<Item, Error> {
         let data = data_cells(rows)?;
 
         let cells = self.layout_environment_rows(&data, MathStyle::Text)?;
@@ -2483,7 +2511,13 @@ impl Engine<'_> {
 
         let stack = self.center_amsmath_stack(packed_rows, &gaps, style);
 
-        let bx = self.wrap_amsmath_stack(stack, (Some('{'), None), style)?;
+        // rcases puts the brace on the right; cases / dcases on the left.
+        let delims = if style_m == MatrixStyle::Rcases {
+            (None, Some('}'))
+        } else {
+            (Some('{'), None)
+        };
+        let bx = self.wrap_amsmath_stack(stack, delims, style)?;
 
         Ok(Item {
             class: Some(AtomKind::Inner),
