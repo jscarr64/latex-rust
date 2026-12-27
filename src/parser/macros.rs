@@ -290,18 +290,41 @@ fn handle_command(
         )),
         _ if VERBATIM_BODY.contains(&name) => {
             // Copy the command, an optional star, and its braced body as-is.
+            let saved = src.clone();
             out.push('\\');
             out.push_str(name);
             if eat_star(src) {
                 out.push('*');
             }
-            skip_ws(src);
-            if src.starts_with('{') {
-                let body = parse_group(src, name)?;
-                out.push('{');
-                out.push_str(&body);
-                out.push('}');
+            if !src.trim_start().starts_with('{') {
+                // No body to protect: put the source back byte for byte
+                // (the star/space handling above must not eat the space
+                // in `\text x` and fuse it into `\textx`).
+                if out.ends_with('*') {
+                    out.pop();
+                }
+                *src = saved;
+                return Ok(Some(String::new()));
             }
+            if src.trim_start().starts_with('{') {
+                match parse_group(src, name) {
+                    Ok(body) => {
+                        out.push('{');
+                        out.push_str(&body);
+                        out.push('}');
+                    }
+                    Err(_) => {
+                        // Unclosed body: hand the source to the parser
+                        // untouched so its error stays the canonical one.
+                        if out.ends_with('*') {
+                            out.pop();
+                        }
+                        *src = saved;
+                    }
+                }
+            }
+            // No braced body: leave src untouched, so `\text x` keeps its
+            // space and the parser reports the missing group, not `\textx`.
             Ok(Some(String::new()))
         }
         _ => {

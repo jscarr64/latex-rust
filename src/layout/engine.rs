@@ -4128,7 +4128,10 @@ fn frame_wrap(thickness: Dim, stroke: Option<Color>, inner: MathBox) -> MathBox 
 }
 
 fn pad_box(inner: MathBox, pad: &Dim) -> MathBox {
-    let w = &inner.width + pad + pad;
+    // The framed math list's trailing italic correction counts in the
+    // frame width, as in TeX's \fbox{$x$} (xelatex/STIX: \boxed{x} is
+    // 1.2490em wide; without the correction it measured 1.239em).
+    let w = &(&inner.width + &inner.italic) + pad + pad;
     let h = &inner.height + pad;
     let d = &inner.depth + pad;
     MathBox {
