@@ -1482,8 +1482,13 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "xleftarrow" => start_xarrow(parser, "longleftarrow"),
         "text" | "mbox" => Ok(Classified::Node(parser.parse_text(TextStyle::Text)?)),
         "operatorname" => {
+            // Starred form takes limits above/below, like \lim.
+            let star = matches!(parser.peek_ws(), Some(Token::Char('*')));
+            if star {
+                parser.bump();
+            }
             let op = parser.collect_group_text()?;
-            Ok(Classified::Node(MathNode::Operator(op, false)))
+            Ok(Classified::Node(MathNode::Operator(op, star)))
         }
         "," => Ok(Classified::Node(MathNode::Space(SpaceKind::Thin))),
         ":" | ">" => Ok(Classified::Node(MathNode::Space(SpaceKind::Medium))),

@@ -247,7 +247,7 @@ pub fn parse_with_options(
     input: &str,
     options: &ParseOptions,
 ) -> Result<(MathNode, ColorTable), ParseError> {
-    let sanitized = preprocess(input);
+    let sanitized = super::macros::expand_macros(&preprocess(input))?;
     if sanitized.is_empty() {
         return Err(ParseError::Malformed("empty input".into()));
     }

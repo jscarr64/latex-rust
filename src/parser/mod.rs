@@ -5,6 +5,7 @@
 
 mod ast;
 mod group_rules;
+mod macros;
 mod parse;
 mod preproc;
 mod text;
