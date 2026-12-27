@@ -2,14 +2,24 @@
 
 Part of the Accumath project family — developed in conjunction with [Accumath](https://www.accumath.net), the pure-Rust, correct-by-construction math engine. This crate is open source; Accumath itself is a separate product. Learn more at [www.accumath.net](https://www.accumath.net).
 
-> **3.0.0 is a breaking release.** MSRV is Rust 1.99, `ttf-parser` is gone
+> **4.0.0 is a breaking release.** `AccentKind`, `TextStyle`, `SpaceKind`,
+> `MatrixStyle`, and `EnvRow` gained variants and are now
+> `#[non_exhaustive]` — exhaustive matches on them need a wildcard arm —
+> and `FracStyle` is no longer `Copy` (`\genfrac` carries a `Dim`
+> thickness), so code relying on implicit copies needs `.clone()`. It also
+> adds user macros, starred and additional environments, extensible
+> arrows/accents/layout commands, braket notation, true small caps via the
+> bundled STIX Two Text face, and exact binom/genfrac delimiter sizing.
+> 4.0.0 was published to crates.io on 2026-12-27 and is the current release.
+>
+> **3.0.0 was also a breaking release.** MSRV is Rust 1.99, `ttf-parser` is gone
 > (RUSTSEC-2026-0192), `MathNode` and `ParseError` are `non_exhaustive`,
 > `Fraction` carries a `FracStyle`, prime runs are flat, and optional `egui`
 > is 0.36.2. Text mode has its own lexer (`MathNode::Text` holds a
 > `TextRun`; see [documents/TEXT_MODE_SPEC.md](documents/TEXT_MODE_SPEC.md)):
 > `\text{\{\ )}` and `\text{$x$}` round-trip, and `\\` or unknown commands
 > in text are typed errors. See [CHANGELOG.md](CHANGELOG.md) for each change and its
-> migration. 3.0.0 was published to crates.io on 2026-10-15; the current release is 4.0.0.
+> migration. 3.0.0 was published to crates.io on 2026-10-15.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE-APACHE)
