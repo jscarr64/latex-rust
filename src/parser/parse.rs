@@ -4,8 +4,8 @@
 //! The math list itself is a TeX-style row of atoms, not an arithmetic tree.
 
 use super::ast::{
-    AccentKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber, FracStyle, IntegralKind,
-    MathNode, TextRun, TextStyle,
+    operator_limits, AccentKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber,
+    FracStyle, IntegralKind, MathNode, TextRun, TextStyle,
 };
 use super::group_rules;
 use super::preproc::preprocess;
@@ -247,7 +247,7 @@ pub fn parse_with_options(
     input: &str,
     options: &ParseOptions,
 ) -> Result<(MathNode, ColorTable), ParseError> {
-    let sanitized = preprocess(input);
+    let sanitized = super::macros::expand_macros(&preprocess(input))?;
     if sanitized.is_empty() {
         return Err(ParseError::Malformed("empty input".into()));
     }
@@ -287,6 +287,8 @@ pub(crate) struct Stop {
     right: bool,
     end_env: bool,
     rbracket: bool,
+    /// amscd `CD`: an `@` arrow starts the next cell, like `&`.
+    cd_at: bool,
 }
 
 impl Stop {
@@ -298,6 +300,7 @@ impl Stop {
             right: false,
             end_env: false,
             rbracket: false,
+            cd_at: false,
         }
     }
 
@@ -311,6 +314,7 @@ impl Stop {
             Token::Command(s) if s == "right" && self.right => true,
             Token::Command(s) if s == "end" && self.end_env => true,
             Token::Char(']') if self.rbracket => true,
+            Token::Char('@') if self.cd_at => true,
             _ => false,
         }
     }
@@ -328,6 +332,13 @@ impl Stop {
             cr: true,
             end_env: true,
             ..Self::eof()
+        }
+    }
+
+    fn cd_cell() -> Self {
+        Self {
+            cd_at: true,
+            ..Self::cell()
         }
     }
 
@@ -479,8 +490,17 @@ impl Parser {
         let d = self.parse_delimiter()?;
         let class = DelimSize::class_from_command(name).unwrap_or_else(|| match &d {
             Delimiter::Char(c) => atom_kind(*c),
-            Delimiter::Named(n) if n == "{" => AtomKind::Open,
-            Delimiter::Named(n) if n == "}" => AtomKind::Close,
+            Delimiter::Named(n) if matches!(n.as_str(), "{" | "lparen" | "lbrack" | "lbrace") => {
+                AtomKind::Open
+            }
+            Delimiter::Named(n) if matches!(n.as_str(), "}" | "rparen" | "rbrack" | "rbrace") => {
+                AtomKind::Close
+            }
+            Delimiter::Named(n)
+                if matches!(n.as_str(), "arrowvert" | "Arrowvert" | "bracevert") =>
+            {
+                AtomKind::Ord
+            }
             _ => AtomKind::Open,
         });
         Ok(MathNode::SizedDelim(d, size, class))
@@ -625,6 +645,56 @@ impl Parser {
             }
         }
         Ok(s)
+    }
+
+    /// A TeX dimension after `\kern` / `\mkern` / `\mskip`: an optional
+    /// sign, digits with an optional point, and a unit, with no braces
+    /// (`\kern-1.2mu`). A braced dimension is also accepted. With
+    /// `mu_only`, the unit must be `mu` (or absent, read as `mu`).
+    fn collect_kern_dim(&mut self, mu_only: bool) -> Result<Dim, ParseError> {
+        self.skip_ws();
+        if matches!(self.peek(), Some(Token::BeginGroup)) {
+            let spec = self.collect_group_text()?;
+            return parse_tex_dim(&spec);
+        }
+        let mut spec = String::new();
+        if matches!(self.peek(), Some(Token::Char('+' | '-'))) {
+            if let Some(Token::Char(c)) = self.bump_raw() {
+                spec.push(c);
+            }
+        }
+        self.skip_ws();
+        let mut has_digit = false;
+        while let Some(Token::Char(c)) = self.peek() {
+            if c.is_ascii_digit() {
+                has_digit = true;
+            } else if *c != '.' {
+                break;
+            }
+            spec.push(*c);
+            self.bump_raw();
+        }
+        if !has_digit {
+            return Err(ParseError::Malformed("expected dimension".into()));
+        }
+        self.skip_ws();
+        let mut unit = String::new();
+        while let Some(Token::Char(c)) = self.peek() {
+            if !c.is_ascii_alphabetic() {
+                break;
+            }
+            unit.push(*c);
+            self.bump_raw();
+        }
+        if mu_only && !unit.is_empty() && unit != "mu" {
+            return Err(ParseError::Unsupported(format!(
+                "dimension unit {unit} (mu required)"
+            )));
+        }
+        if unit.is_empty() && mu_only {
+            unit.push_str("mu");
+        }
+        parse_tex_dim(&format!("{spec}{unit}"))
     }
 
     fn parse_symbol_or_unknown(&self, name: &str) -> Result<MathNode, ParseError> {
@@ -818,7 +888,29 @@ fn is_delimiter_command(name: &str) -> bool {
 fn takes_option(name: &str) -> bool {
     matches!(
         name,
-        "sqrt" | "xrightarrow" | "xleftarrow" | "color" | "textcolor" | "colorbox" | "fcolorbox"
+        "sqrt"
+            | "xrightarrow"
+            | "xleftarrow"
+            | "xmapsto"
+            | "xLeftarrow"
+            | "xRightarrow"
+            | "xleftrightarrow"
+            | "xLeftrightarrow"
+            | "xhookleftarrow"
+            | "xhookrightarrow"
+            | "xtwoheadleftarrow"
+            | "xtwoheadrightarrow"
+            | "xleftharpoonup"
+            | "xleftharpoondown"
+            | "xrightharpoonup"
+            | "xrightharpoondown"
+            | "xlongequal"
+            | "smash"
+            | "raisebox"
+            | "color"
+            | "textcolor"
+            | "colorbox"
+            | "fcolorbox"
     )
 }
 
@@ -903,7 +995,7 @@ fn peel_row_meta(mut node: MathNode, number: &mut EqNumber, labels: &mut Vec<Str
         MathNode::NoNumber => Kind::NoNumber,
         MathNode::Tag { .. } => Kind::Tag,
         MathNode::Label(_) => Kind::Label,
-        MathNode::Hline => Kind::Hline,
+        MathNode::Hline | MathNode::Cline(_, _) | MathNode::Hdashline => Kind::Hline,
         MathNode::Intertext(_) => Kind::Intertext,
         MathNode::Row(_) => Kind::Row,
         _ => Kind::Other,
@@ -928,7 +1020,7 @@ fn peel_row_meta(mut node: MathNode, number: &mut EqNumber, labels: &mut Vec<Str
             }
             MathNode::Row(Vec::new())
         }
-        Kind::Hline => MathNode::Hline,
+        Kind::Hline => node,
         Kind::Intertext => {
             let body = if let MathNode::Intertext(body) = &mut node {
                 std::mem::replace(body, Box::new(MathNode::Hline))
@@ -957,8 +1049,13 @@ fn peel_row_meta(mut node: MathNode, number: &mut EqNumber, labels: &mut Vec<Str
 }
 
 fn finish_env_row(cells: Vec<MathNode>, number: EqNumber, labels: Vec<String>) -> EnvRow {
-    if cells.len() == 1 && matches!(cells[0], MathNode::Hline) {
-        return EnvRow::Hline;
+    if cells.len() == 1 {
+        match &cells[0] {
+            MathNode::Hline => return EnvRow::Hline,
+            MathNode::Cline(a, b) => return EnvRow::Cline(*a, *b),
+            MathNode::Hdashline => return EnvRow::Hdashline,
+            _ => {}
+        }
     }
     if cells.len() == 1 {
         if let MathNode::Intertext(n) = &cells[0] {
@@ -970,6 +1067,20 @@ fn finish_env_row(cells: Vec<MathNode>, number: EqNumber, labels: Vec<String>) -
         number,
         labels,
     }
+}
+
+/// `\cline{a-b}` argument: 1-based inclusive column range.
+fn parse_cline_arg(arg: &str) -> Result<(usize, usize), ParseError> {
+    let bad = || ParseError::Malformed(format!("cline range `{arg}` is not a-b"));
+    let (a, b) = arg.trim().split_once('-').ok_or_else(bad)?;
+    let a: usize = a.trim().parse().map_err(|_| bad())?;
+    let b: usize = b.trim().parse().map_err(|_| bad())?;
+    if a == 0 || b < a {
+        return Err(ParseError::Malformed(format!(
+            "cline range `{arg}` must start at 1 and not run backwards"
+        )));
+    }
+    Ok((a, b))
 }
 
 fn is_empty_node(n: &MathNode) -> bool {
@@ -987,6 +1098,8 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
         Integral(IntegralKind),
         Limit,
         Brace(AccentKind),
+        OpLimits,
+        OperatorLimits,
         Other,
     }
     let base = match &nucleus {
@@ -996,6 +1109,26 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
         MathNode::Limit(None) => Base::Limit,
         MathNode::Accent(_, k @ (AccentKind::Overbrace | AccentKind::Underbrace)) => {
             Base::Brace(*k)
+        }
+        MathNode::OpLimits { .. } => Base::OpLimits,
+        // `\operatorname*{...}` and the `\argmax` family carry the limits
+        // flag on a text operator: their scripts are limits, not side
+        // scripts. The big-glyph operators keep the older shape.
+        MathNode::Operator(name, true)
+            if !matches!(
+                name.as_str(),
+                "coprod"
+                    | "bigcup"
+                    | "bigcap"
+                    | "bigsqcup"
+                    | "bigvee"
+                    | "bigwedge"
+                    | "bigoplus"
+                    | "bigotimes"
+                    | "biguplus"
+            ) =>
+        {
+            Base::OperatorLimits
         }
         _ => Base::Other,
     };
@@ -1023,6 +1156,33 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
                     e.map(Box::new),
                     s.map(Box::new),
                 ),
+            }
+        }
+        Base::OpLimits => {
+            if let MathNode::OpLimits {
+                sub: slot_sub,
+                sup: slot_sup,
+                ..
+            } = &mut nucleus
+            {
+                *slot_sub = sub.map(Box::new);
+                *slot_sup = sup.map(Box::new);
+            }
+            nucleus
+        }
+        Base::OperatorLimits => {
+            // Normalize the redundant base flag to its default (see the
+            // OpLimits printer).
+            if let MathNode::Operator(name, flag) = &mut nucleus {
+                *flag = operator_limits(name).unwrap_or(true);
+            }
+            MathNode::OpLimits {
+                // \operatorname* semantics: limits in display, side scripts
+                // in text, like \max.
+                mode: super::ast::LimitsMode::DisplayLimits,
+                base: Box::new(nucleus),
+                sub: sub.map(Box::new),
+                sup: sup.map(Box::new),
             }
         }
         Base::Other => match (sub, sup) {
@@ -1192,7 +1352,7 @@ fn apply_text_style(node: MathNode, style: TextStyle) -> MathNode {
             }
             Shape::Frac => {
                 let (style, kids) = if let MathNode::Fraction(style, num, den) = &mut *node {
-                    (*style, vec![take_box(num), take_box(den)])
+                    (style.clone(), vec![take_box(num), take_box(den)])
                 } else {
                     (FracStyle::Frac, Vec::new())
                 };
@@ -1401,6 +1561,15 @@ fn is_delimiter_name(name: &str) -> bool {
             | "rgroup"
             | "lmoustache"
             | "rmoustache"
+            | "lparen"
+            | "rparen"
+            | "lbrack"
+            | "rbrack"
+            | "lbrace"
+            | "rbrace"
+            | "arrowvert"
+            | "Arrowvert"
+            | "bracevert"
     )
 }
 

@@ -475,3 +475,42 @@ _	General	Symbol	\_	Underscore
 ð	AMS	Symbol	\eth	Eth
 ∁	AMS	Symbol	\complement	Complement
 ∍	AMS	Symbol	\backepsilon	Back epsilon
+[ ]	General	Container	\xmapsto{}	Extensible maps-to arrow with label
+[ ]	General	Container	\xLeftarrow{}	Extensible left double arrow with label
+[ ]	General	Container	\xRightarrow{}	Extensible right double arrow with label
+[ ]	General	Container	\xleftrightarrow{}	Extensible left-right arrow with label
+[ ]	General	Container	\xLeftrightarrow{}	Extensible left-right double arrow with label
+[ ]	General	Container	\xhookleftarrow{}	Extensible hook left arrow with label
+[ ]	General	Container	\xhookrightarrow{}	Extensible hook right arrow with label
+[ ]	General	Container	\xtwoheadleftarrow{}	Extensible two-head left arrow with label
+[ ]	General	Container	\xtwoheadrightarrow{}	Extensible two-head right arrow with label
+[ ]	General	Container	\xleftharpoonup{}	Extensible left harpoon up with label
+[ ]	General	Container	\xleftharpoondown{}	Extensible left harpoon down with label
+[ ]	General	Container	\xrightharpoonup{}	Extensible right harpoon up with label
+[ ]	General	Container	\xrightharpoondown{}	Extensible right harpoon down with label
+[ ]	General	Container	\xlongequal{}	Extensible long equal sign with label
+=	General	Symbol	\longequal	Long equal sign
+[ ]⏜	Accents & Vectors	Modifier	\overgroup{}	Over group accent
+[ ]⏝	Accents & Vectors	Modifier	\undergroup{}	Under group accent
+[ ]̰	Accents & Vectors	Modifier	\utilde{}	Under tilde accent
+[ ]⃗	Accents & Vectors	Modifier	\Overrightarrow{}	Over right arrow accent
+[ ]⏜	Accents & Vectors	Modifier	\overparen{}	Over parenthesis accent
+[ ]⏝	Accents & Vectors	Modifier	\underparen{}	Under parenthesis accent
+[ ]⎴	Accents & Vectors	Modifier	\overbracket{}	Over bracket accent
+[ ]⎵	Accents & Vectors	Modifier	\underbracket{}	Under bracket accent
+≔	Relations & Logic	Symbol	\coloneq	Colon equals (definition)
+≔	Relations & Logic	Symbol	\coloneqq	Colon equals (definition, legacy name)
+≕	Relations & Logic	Symbol	\eqcolon	Equals colon
+≕	Relations & Logic	Symbol	\eqqcolon	Equals colon (legacy name)
+⩴	Relations & Logic	Symbol	\Coloneq	Double colon equals
+⩴	Relations & Logic	Symbol	\Coloneqq	Double colon equals (legacy name)
+∷	Relations & Logic	Symbol	\dblcolon	Double colon (proportion)
+(	Delimiters	Symbol	\lparen	Left parenthesis
+)	Delimiters	Symbol	\rparen	Right parenthesis
+[	Delimiters	Symbol	\lbrack	Left bracket
+]	Delimiters	Symbol	\rbrack	Right bracket
+{	Delimiters	Symbol	\lbrace	Left brace
+}	Delimiters	Symbol	\rbrace	Right brace
+|	Delimiters	Symbol	\arrowvert	Arrow vertical bar
+‖	Delimiters	Symbol	\Arrowvert	Double arrow vertical bar
+⎪	Delimiters	Symbol	\bracevert	Brace vertical bar

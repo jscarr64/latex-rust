@@ -181,7 +181,7 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
                         }
                     }
                     EnvRow::Intertext(body) => stack.push(Collect::Node(body)),
-                    EnvRow::Hline => {}
+                    EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
                 }
             }
         }
@@ -191,6 +191,7 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
             }
         }
         MathNode::Fraction(_, a, b)
+        | MathNode::Above(_, a, b)
         | MathNode::Superscript(a, b)
         | MathNode::Subscript(a, b)
         | MathNode::CancelTo(a, b) => {
@@ -209,15 +210,39 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
             }
         }
         MathNode::Delimited(_, body, _)
+        | MathNode::Multicolumn(_, _, body)
         | MathNode::Accent(body, _)
         | MathNode::Color(_, body)
         | MathNode::TextColor(_, body)
         | MathNode::ColorBox(_, body)
         | MathNode::Phantom(_, body)
+        | MathNode::Classed(_, body)
+        | MathNode::Adjust(_, body)
         | MathNode::Intertext(body)
         | MathNode::Tag { body, .. }
         | MathNode::FColorBox(_, _, body) => stack.push(Collect::Node(body)),
-        MathNode::Sum(lo, hi) | MathNode::Product(lo, hi) | MathNode::Integral(_, lo, hi) => {
+        MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+            stack.push(Collect::Node(body));
+            if let Some(sub) = sub {
+                stack.push(Collect::Node(sub));
+            }
+            if let Some(sup) = sup {
+                stack.push(Collect::Node(sup));
+            }
+        }
+        MathNode::OpLimits { base, sub, sup, .. } => {
+            if let Some(sup) = sup {
+                stack.push(Collect::Node(sup));
+            }
+            if let Some(sub) = sub {
+                stack.push(Collect::Node(sub));
+            }
+            stack.push(Collect::Node(base));
+        }
+        MathNode::Sum(lo, hi)
+        | MathNode::Product(lo, hi)
+        | MathNode::Integral(_, lo, hi)
+        | MathNode::CdArrow(_, lo, hi) => {
             if let Some(hi) = hi {
                 stack.push(Collect::Node(hi));
             }
@@ -247,17 +272,57 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
         | MathNode::Symbol(_)
         | MathNode::Strut(_, _)
         | MathNode::Ref(_)
+        | MathNode::EqRef(_)
         | MathNode::Label(_)
         | MathNode::NoNumber
-        | MathNode::Hline => {}
+        | MathNode::Hline
+        | MathNode::Cline(_, _)
+        | MathNode::Hdashline => {}
     }
 }
 
 fn number_matrix(style: MatrixStyle, rows: &[EnvRow], st: &mut NumberingState) {
-    if style.numbers_rows() {
+    if style.numbers_tags_only() {
+        // Starred display environment: no auto numbers, but layout still
+        // consumes one assignment per row (or one for equation*/multline*),
+        // and a \tag still shows and binds its labels.
+        if matches!(style, MatrixStyle::EquationStar | MatrixStyle::MultlineStar) {
+            let mut display = None;
+            let mut labels = Vec::new();
+            for row in rows {
+                if let EnvRow::Cells {
+                    number, labels: l, ..
+                } = row
+                {
+                    if matches!(number, EqNumber::Tag { .. }) {
+                        display = assign(number, st);
+                    }
+                    labels.extend(l.iter().cloned());
+                }
+            }
+            if let Some(d) = &display {
+                st.bind(&labels, d);
+            }
+            st.assigned.push(display);
+        } else {
+            for row in rows {
+                if let EnvRow::Cells { number, labels, .. } = row {
+                    let display = if matches!(number, EqNumber::Tag { .. }) {
+                        assign(number, st)
+                    } else {
+                        None
+                    };
+                    if let Some(d) = &display {
+                        st.bind(labels, d);
+                    }
+                    st.assigned.push(display);
+                }
+            }
+        }
+    } else if style.numbers_rows() {
         for row in rows {
             match row {
-                EnvRow::Intertext(_) | EnvRow::Hline => {}
+                EnvRow::Intertext(_) | EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
                 EnvRow::Cells { number, labels, .. } => {
                     let display = assign(number, st);
                     if let Some(d) = &display {

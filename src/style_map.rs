@@ -23,6 +23,26 @@ pub fn styled_char(ch: char, style: TextStyle) -> char {
         TextStyle::Cal | TextStyle::Scr => script(ch).unwrap_or(ch),
         TextStyle::Frak => fraktur(ch).unwrap_or(ch),
         TextStyle::Boldsymbol => bold_italic(ch).or_else(|| bold(ch)).unwrap_or(ch),
+        TextStyle::BfIt => bold_italic(ch)
+            .or_else(|| digit_offset(ch).and_then(|off| plane(0x1D7CE, off)))
+            .unwrap_or(ch),
+        TextStyle::SfIt => latin_offset(ch)
+            .and_then(|(upper, off)| plane(if upper { 0x1D608 } else { 0x1D622 }, off))
+            .or_else(|| digit_offset(ch).and_then(|off| plane(0x1D7E2, off)))
+            .unwrap_or(ch),
+        TextStyle::BfSf => latin_offset(ch)
+            .and_then(|(upper, off)| plane(if upper { 0x1D5D4 } else { 0x1D5EE }, off))
+            .or_else(|| digit_offset(ch).and_then(|off| plane(0x1D7EC, off)))
+            .or_else(|| greek_style(ch, 0xAE))
+            .unwrap_or(ch),
+        TextStyle::BfFrak => latin_offset(ch)
+            .and_then(|(upper, off)| plane(if upper { 0x1D56C } else { 0x1D586 }, off))
+            .unwrap_or(ch),
+        // Slanted has no Unicode math alphabet; italic is the closest face.
+        TextStyle::Sl => italic(ch).unwrap_or(ch),
+        // Character-level mapping only: layout renders \textsc with true
+        // small-cap glyphs from the bundled STIX Two Text face.
+        TextStyle::Sc => ch.to_ascii_uppercase(),
     }
 }
 

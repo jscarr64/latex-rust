@@ -19,6 +19,33 @@ use crate::dim::Dim;
 use crate::error::Error;
 use crate::font::MathFont;
 
+/// Which embedded face a glyph box's `glyph_id` belongs to.
+///
+/// Math glyphs come from STIX Two Math (the face callers pass to layout
+/// and the renderers). Small-cap text glyphs come from the bundled STIX
+/// Two Text face, whose `smcp` feature carries true small caps the Math
+/// face lacks; renderers resolve those against the embedded text face
+/// regardless of the math face passed in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GlyphFace {
+    /// STIX Two Math (or the caller-supplied math face).
+    #[default]
+    Math,
+    /// Bundled STIX Two Text Regular.
+    Text,
+}
+
+impl GlyphFace {
+    /// The face to draw this glyph from, given the caller's math face.
+    pub(crate) fn font(self, math: &MathFont) -> Option<&MathFont> {
+        match self {
+            Self::Math => Some(math),
+            Self::Text => crate::font::embedded_text_font(),
+        }
+    }
+}
+
 /// What a box contains.
 ///
 /// Glyphs carry an OpenType id from the math face. Lists compose children.
@@ -37,8 +64,10 @@ pub enum BoxContent {
     Glyph {
         /// Character.
         ch: char,
-        /// OpenType glyph id.
+        /// OpenType glyph id, in [`GlyphFace`] `face`.
         glyph_id: u16,
+        /// Face `glyph_id` belongs to.
+        face: GlyphFace,
         /// Outline scale relative to the em: 1 at text size, smaller at script
         /// and scriptscript size. Box dimensions are already scaled; renderers
         /// draw the outline at this factor.
@@ -110,12 +139,21 @@ pub struct MathBox {
 }
 
 impl BoxContent {
-    /// Glyph content drawn at `scale` times the em (1 for text size).
+    /// Glyph content drawn at `scale` times the em (1 for text size),
+    /// from the math face.
     #[must_use]
     pub fn glyph(ch: char, glyph_id: u16, scale: Dim) -> Self {
+        Self::glyph_in_face(ch, glyph_id, GlyphFace::Math, scale)
+    }
+
+    /// Glyph content from an explicit [`GlyphFace`], drawn at `scale`
+    /// times the em (1 for text size).
+    #[must_use]
+    pub fn glyph_in_face(ch: char, glyph_id: u16, face: GlyphFace, scale: Dim) -> Self {
         Self::Glyph {
             ch,
             glyph_id,
+            face,
             scale,
         }
     }
@@ -256,8 +294,9 @@ impl Clone for BoxContent {
             Self::Glyph {
                 ch,
                 glyph_id,
+                face,
                 scale,
-            } => Self::glyph(*ch, *glyph_id, scale.clone()),
+            } => Self::glyph_in_face(*ch, *glyph_id, *face, scale.clone()),
             Self::Line {
                 x1,
                 y1,
@@ -456,6 +495,7 @@ fn push_box_task<'a>(bx: &'a MathBox, tasks: &mut Vec<CloneTask<'a>>, done: &mut
         BoxContent::Glyph {
             ch,
             glyph_id,
+            face,
             scale,
         } => done.push(MathBox {
             width,
@@ -463,7 +503,7 @@ fn push_box_task<'a>(bx: &'a MathBox, tasks: &mut Vec<CloneTask<'a>>, done: &mut
             depth,
             italic,
             shift,
-            content: BoxContent::glyph(*ch, *glyph_id, scale.clone()),
+            content: BoxContent::glyph_in_face(*ch, *glyph_id, *face, scale.clone()),
         }),
         BoxContent::Line {
             x1,

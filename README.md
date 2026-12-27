@@ -9,7 +9,7 @@ Part of the Accumath project family — developed in conjunction with [Accumath]
 > `TextRun`; see [documents/TEXT_MODE_SPEC.md](documents/TEXT_MODE_SPEC.md)):
 > `\text{\{\ )}` and `\text{$x$}` round-trip, and `\\` or unknown commands
 > in text are typed errors. See [CHANGELOG.md](CHANGELOG.md) for each change and its
-> migration. 3.0.0 was published to crates.io on 2026-10-15; the current release is 3.1.0.
+> migration. 3.0.0 was published to crates.io on 2026-10-15; the current release is 4.0.0.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE-MIT)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE-APACHE)
@@ -57,7 +57,7 @@ Inventory: [capabilities](documents/CAPABILITIES.md). Patches: [CONTRIBUTING.md]
 
 ```toml
 [dependencies]
-latex-rust = "3.1"
+latex-rust = "4.0"
 ```
 
 ```rust
@@ -172,7 +172,7 @@ elements (and PNG/egui meshes when those features are on). The optional
 
 ## Notes
 
-3.1.0 is the current version (3.0.0 was published 2026-10-15; 3.0.1 changed metadata only; 3.0.2 lets spacing commands such as `\,` and `\quad` count as content, so `\underline{\quad}` and spaced matrix cells render; 3.0.3 adds the `gathered` environment, array rule spacing, and ink-safe SVG metrics, with TeX-checked rule dimensions; 3.1.0 corrects limits, x-arrows, `\vec`, `\boxed`/`\fbox`, compound-nucleus scripts, and fraction null-delimiter spacing against TeX). Layout rules are the 2.1.x rules;
+4.0.0 is the current version (3.0.0 was published 2026-10-15; 3.0.1 changed metadata only; 3.0.2 lets spacing commands such as `\,` and `\quad` count as content, so `\underline{\quad}` and spaced matrix cells render; 3.0.3 adds the `gathered` environment, array rule spacing, and ink-safe SVG metrics, with TeX-checked rule dimensions; 3.1.0 corrects limits, x-arrows, `\vec`, `\boxed`/`\fbox`, compound-nucleus scripts, and fraction null-delimiter spacing against TeX; 4.0.0 adds user macros, starred and additional environments, extensible arrows/accents/layout commands, braket notation, true small caps via bundled STIX Two Text, exact binom/genfrac delimiter sizing, and marks five public enums `non_exhaustive`). Layout rules are the 2.1.x rules;
 some parse trees change (see CHANGELOG.md). Since 2.1.1, `TealBlue` uses the upstream dvipsnames CMYK value, and `data/dvipsnames.tsv` carries its LPPL
 notice. Mert Köklü (justmert) contributed the TeX-checked layout corrections in
 pull request 24 (3.1.0): non-big-operator limits, amsmath x-arrows,
@@ -187,6 +187,12 @@ null-delimiter padding, radical variant slack, large-operator limits, `ssty`
 script alternates, `SpaceAfterScript`, row math italic correction, AMSMath
 column spacing, display-integral side scripts, and the exact-rational and egui
 index overflow checks.
+
+`MathNode::to_latex` prints a canonical form that re-parses to the same
+tree. Alias spelling is not preserved: aliases print under their
+canonical name (`\bm` → `\boldsymbol`, `\thinspace` → `\,`). The tree
+is stable and printing is idempotent; only the source spelling
+normalizes, as after TeX expansion.
 
 Three rules were corrected on top of that work. A wide hat or tilde uses the
 smallest MATH variant that covers the nucleus. AMSMath rows use LaTeX's 12 pt

@@ -112,7 +112,7 @@ input = "\\colorbox{yellow}{x}"
 dpi = "144"
 width_px = "22"
 height_px = "20"
-sha256 = "2ae9386eaec293e66c6857deb1ecb842ca7beb7e1a9423fd4b19f108a67dd531"
+sha256 = "74c79ffa1642eccdf1e493acfb3389550aec1eeb5849d05c6b92fbf3335acbc5"
 
 [[gold]]
 name = "aa-x-144"

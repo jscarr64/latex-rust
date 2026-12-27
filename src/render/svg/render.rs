@@ -7,7 +7,7 @@ use crate::color::Color;
 use crate::dim::Dim;
 use crate::error::{Error, FontError};
 use crate::font::MathFont;
-use crate::layout::{layout_with_em_size_pt, BoxContent, MathBox, MathStyle};
+use crate::layout::{layout_with_em_size_pt, BoxContent, GlyphFace, MathBox, MathStyle};
 use crate::parser::parse;
 
 /// Options for [`render_svg`].
@@ -143,18 +143,16 @@ pub fn render_svg_with_metrics(
     options: &SvgOptions,
 ) -> Result<SvgImage, Error> {
     let em_pt = options.font_size_pt.clone();
-    let fu_pt = &em_pt / &Dim::from_i64(i64::from(font.units_per_em()));
     let svg_w = &tree.width * &em_pt;
     let svg_h = (&tree.height + &tree.depth) * &em_pt;
     let baseline = &tree.height * &em_pt;
-    let mut cache: HashMap<u16, String> = HashMap::new();
+    let mut cache: HashMap<(GlyphFace, u16), String> = HashMap::new();
     let mut body = String::new();
     let mut bounds = [Dim::zero(), Dim::zero(), svg_w.clone(), svg_h.clone()];
     emit(
         tree,
         font,
         &em_pt,
-        &fu_pt,
         &Dim::zero(),
         &baseline,
         options.color,
@@ -201,11 +199,10 @@ fn emit(
     bx: &MathBox,
     font: &MathFont,
     em_pt: &Dim,
-    fu_pt: &Dim,
     origin_x: &Dim,
     parent_baseline: &Dim,
     fill: Color,
-    cache: &mut HashMap<u16, String>,
+    cache: &mut HashMap<(GlyphFace, u16), String>,
     out: &mut String,
     bounds: &mut [Dim; 4],
 ) -> Result<(), Error> {
@@ -227,15 +224,20 @@ fn emit(
                 let baseline = &parent_baseline - &(&bx.shift * em_pt);
                 let rect = match &bx.content {
                     BoxContent::Glyph {
-                        glyph_id, scale, ..
-                    } => font.outline_bounds(*glyph_id).map(|b| {
-                        let k = fu_pt * scale;
-                        [
-                            &origin_x + &(&b[0] * &k),
-                            &baseline - &(&b[3] * &k),
-                            &origin_x + &(&b[2] * &k),
-                            &baseline - &(&b[1] * &k),
-                        ]
+                        glyph_id,
+                        face,
+                        scale,
+                        ..
+                    } => face.font(font).and_then(|f| {
+                        f.outline_bounds(*glyph_id).map(|b| {
+                            let k = &(em_pt / &Dim::from_i64(i64::from(f.units_per_em()))) * scale;
+                            [
+                                &origin_x + &(&b[0] * &k),
+                                &baseline - &(&b[3] * &k),
+                                &origin_x + &(&b[2] * &k),
+                                &baseline - &(&b[1] * &k),
+                            ]
+                        })
                     }),
                     BoxContent::Line {
                         x1,
@@ -272,7 +274,6 @@ fn emit(
                     bx,
                     font,
                     em_pt,
-                    fu_pt,
                     &origin_x,
                     &parent_baseline,
                     fill,
@@ -291,11 +292,10 @@ fn emit_one<'a>(
     bx: &'a MathBox,
     font: &MathFont,
     em_pt: &Dim,
-    fu_pt: &Dim,
     origin_x: &Dim,
     parent_baseline: &Dim,
     fill: Color,
-    cache: &mut HashMap<u16, String>,
+    cache: &mut HashMap<(GlyphFace, u16), String>,
     out: &mut String,
     stack: &mut Vec<SvgTask<'a>>,
 ) -> Result<(), Error> {
@@ -305,19 +305,21 @@ fn emit_one<'a>(
         BoxContent::Glyph {
             ch,
             glyph_id,
+            face,
             scale,
         } => {
-            let d = if let Some(s) = cache.get(glyph_id) {
+            let face_font = face.font(font).ok_or(FontError::MissingGlyph { ch: *ch })?;
+            let d = if let Some(s) = cache.get(&(*face, *glyph_id)) {
                 s.clone()
             } else {
-                let s = outline::glyph_path_d(font, *glyph_id)?;
+                let s = outline::glyph_path_d(face_font, *face, *glyph_id)?;
                 if s.is_empty() {
                     return Err(FontError::MissingGlyph { ch: *ch }.into());
                 }
-                cache.insert(*glyph_id, s.clone());
+                cache.insert((*face, *glyph_id), s.clone());
                 s
             };
-            let k = fu_pt * scale;
+            let k = &(em_pt / &Dim::from_i64(i64::from(face_font.units_per_em()))) * scale;
             let sx = k.to_svg_string();
             let nsx = (-k).to_svg_string();
             out.push_str(&format!(

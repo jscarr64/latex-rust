@@ -66,17 +66,18 @@ pub use dim::{Dim, DIM_PREC};
 pub use error::{Error, FontError, ParseError};
 pub use font::{
     GlyphMetrics, MathFont, STIX_TWO_MATH_NAME, STIX_TWO_MATH_OTF, STIX_TWO_MATH_SHA256,
+    STIX_TWO_TEXT_NAME, STIX_TWO_TEXT_OTF, STIX_TWO_TEXT_SHA256,
 };
 pub use layout::{
     layout, layout_with_em_size_pt, layout_with_max_depth, layout_with_numbering,
-    layout_with_numbering_and_em_size_pt, BoxContent, MathBox, MathParams, MathStyle, NumberFormat,
-    NumberStyle, NumberingConfig, NumberingState,
+    layout_with_numbering_and_em_size_pt, BoxContent, GlyphFace, MathBox, MathParams, MathStyle,
+    NumberFormat, NumberStyle, NumberingConfig, NumberingState,
 };
 pub use parser::{
     format_tokens, parse, parse_with_colors, parse_with_options, preprocess, tokenize, AccentKind,
-    AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber, FracStyle, IntegralKind, MathNode,
-    MatrixStyle, ParseOptions, PhantomKind, SpaceKind, TextItem, TextRun, TextStyle, Token,
-    DEFAULT_MAX_NESTING_DEPTH,
+    AdjustKind, AtomKind, CdArrowKind, ColSpec, DelimSize, Delimiter, EnvRow, EqNumber, FracStyle,
+    IntegralKind, LimitsMode, MathNode, MatrixStyle, ParseOptions, PhantomKind, SpaceKind,
+    TextItem, TextRun, TextStyle, Token, DEFAULT_MAX_NESTING_DEPTH,
 };
 #[cfg(feature = "egui")]
 pub use render::egui::{latex_to_shapes, paint_egui, shapes};

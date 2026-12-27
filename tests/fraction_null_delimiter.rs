@@ -90,38 +90,36 @@ fn explicit_em_size_validation_and_max_depth_keep_compatible_defaults() {
 }
 
 // \binom and \genfrac set their delimiters in place of the fraction's null
-// ones; \left and \right put theirs around a fraction that keeps them
+// ones, sized by TeX's \delim1/\delim2; \left and \right put theirs
+// around a fraction that keeps its null delimiters, sized to content.
+// Widths are xelatex with STIX Two Math.
 #[test]
 fn binom_has_no_null_delimiters_inside_its_parentheses() {
     let font = MathFont::stix_two_math().expect("STIX Two Math");
-    let width = |s: &str| {
+    let width = |s: &str, style: MathStyle| {
         let ast = parse(s).unwrap_or_else(|e| panic!("{s}: {e}"));
-        layout(&ast, &font, MathStyle::Text)
+        layout(&ast, &font, style)
             .unwrap_or_else(|e| panic!("{s}: {e}"))
             .width
             .clone()
     };
-    let null = Dim::ratio(12, 100);
-    let left = width(r"\left(\frac{n}{k}\right)");
-    for s in [
-        r"\binom{n}{k}",
-        r"\dbinom{n}{k}",
-        r"\tbinom{n}{k}",
-        r"{n \choose k}",
-        r"\genfrac{(}{)}{}{}{n}{k}",
-    ] {
-        let w = width(s);
-        assert!(
-            (&(&w + &null) + &null).eq_dim(&left),
-            "{s} width was {}, \\left(\\frac{{n}}{{k}}\\right) {}",
-            w.to_dec_string(),
-            left.to_dec_string()
-        );
-    }
-    // a styled \left..\right group is rebuilt, and keeps its null delimiters
-    let styled = width(r"\mathbf{\left(\frac{n}{k}\right)}");
-    let styled_binom = width(r"\mathbf{\binom{n}{k}}");
-    assert!((&(&styled_binom + &null) + &null).eq_dim(&styled));
+    let tex = |s: &str, style: MathStyle, expect: &str| {
+        let w = width(s, style);
+        assert_eq!(w.to_dec_string(), expect, "{s} in {style:?}");
+    };
+    tex(r"\binom{n}{k}", MathStyle::Text, "1.2198");
+    tex(r"\binom{n}{k}", MathStyle::Display, "1.603");
+    tex(r"{n \choose k}", MathStyle::Text, "1.2198");
+    tex(r"\tbinom{n}{k}", MathStyle::Display, "1.2198");
+    tex(r"\dbinom{n}{k}", MathStyle::Text, "1.603");
+    tex(r"\genfrac{(}{)}{0pt}{}{n}{k}", MathStyle::Text, "1.2198");
+    tex(r"\genfrac{[}{]}{0pt}{}{n}{k}", MathStyle::Text, "1.1978");
+    tex(r"\genfrac{}{)}{0pt}{}{n}{k}", MathStyle::Text, "0.9588");
+    tex(r"\left(\frac{n}{k}\right)", MathStyle::Text, "1.5518");
+    // a styled binom keeps its own delimiters, no null spaces inside
+    let styled_binom = width(r"\mathbf{\binom{n}{k}}", MathStyle::Text);
+    // bold numerator is wider; delimiters are the \delim2 pair either way
+    assert_eq!(styled_binom.to_dec_string(), "1.2576");
 }
 
 #[test]
@@ -131,6 +129,10 @@ fn fractions_with_and_without_their_own_delimiters_round_trip() {
         r"\left[\frac{n}{k}\right]",
         r"\left.\frac{n}{k}\right)",
         r"\binom{n}{k}",
+        r"\dbinom{n}{k}",
+        r"\tbinom{n}{k}",
+        r"\genfrac{[}{]}{0pt}{}{n}{k}",
+        r"\genfrac{(}{)}{1pt}{0}{n}{k}",
         r"\genfrac{}{)}{}{}{n}{k}",
         r"\genfrac{\langle}{\rangle}{}{}{n}{k}",
         r"\genfrac{\{}{|}{}{}{n}{k}",

@@ -117,7 +117,7 @@ fn real_over_is_still_a_fraction() {
 
 #[test]
 fn choose_is_still_a_binom() {
-    let binom = r#"(delim ( (frac (atom Ord "n") (atom Ord "k")) ))"#;
+    let binom = r#"(delim ( (binom (atom Ord "n") (atom Ord "k")) ))"#;
     assert_outside_group(r"n \choose k", "\\choose");
     assert_gold(r"{n \choose k}", binom);
     assert_gold(

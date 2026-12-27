@@ -15,7 +15,7 @@ use crate::color::Color;
 use crate::dim::Dim;
 use crate::error::{Error, FontError};
 use crate::font::MathFont;
-use crate::layout::{BoxContent, MathBox};
+use crate::layout::{BoxContent, GlyphFace, MathBox};
 
 pub(super) fn render(
     tree: &MathBox,
@@ -24,7 +24,6 @@ pub(super) fn render(
 ) -> Result<Vec<u8>, Error> {
     validate_options(options)?;
     let em_px = pixels_per_em(&options.font_size_pt, &options.dpi);
-    let fu_px = &em_px / &Dim::from_i64(i64::from(font.units_per_em()));
     let w_dim = &tree.width * &em_px;
     let h_dim = (&tree.height + &tree.depth) * &em_px;
     let w = w_dim.ceil_to_u32()?.max(1);
@@ -34,12 +33,11 @@ pub(super) fn render(
     })?;
     fill_background(&mut pixmap, options.background);
     let baseline = &tree.height * &em_px;
-    let mut cache: HashMap<u16, Path> = HashMap::new();
+    let mut cache: HashMap<(GlyphFace, u16), Path> = HashMap::new();
     emit(
         tree,
         font,
         &em_px,
-        &fu_px,
         &Dim::zero(),
         &baseline,
         options.color,
@@ -118,11 +116,10 @@ fn emit(
     bx: &MathBox,
     font: &MathFont,
     em_px: &Dim,
-    fu_px: &Dim,
     origin_x: &Dim,
     parent_baseline: &Dim,
     fill: Color,
-    cache: &mut HashMap<u16, Path>,
+    cache: &mut HashMap<(GlyphFace, u16), Path>,
     pixmap: &mut Pixmap,
 ) -> Result<(), Error> {
     let mut stack = vec![PngTask {
@@ -142,7 +139,6 @@ fn emit(
             bx,
             font,
             em_px,
-            fu_px,
             &origin_x,
             &parent_baseline,
             fill,
@@ -159,11 +155,10 @@ fn emit_one<'a>(
     bx: &'a MathBox,
     font: &MathFont,
     em_px: &Dim,
-    fu_px: &Dim,
     origin_x: &Dim,
     parent_baseline: &Dim,
     fill: Color,
-    cache: &mut HashMap<u16, Path>,
+    cache: &mut HashMap<(GlyphFace, u16), Path>,
     pixmap: &mut Pixmap,
     stack: &mut Vec<PngTask<'a>>,
 ) -> Result<(), Error> {
@@ -171,10 +166,14 @@ fn emit_one<'a>(
     match &bx.content {
         BoxContent::Empty | BoxContent::Kern(_) => Ok(()),
         BoxContent::Glyph {
-            glyph_id, scale, ..
+            ch,
+            glyph_id,
+            face,
+            scale,
         } => {
-            let path = glyph_path(font, *glyph_id, cache)?;
-            let k = fu_px * scale;
+            let face_font = face.font(font).ok_or(FontError::MissingGlyph { ch: *ch })?;
+            let path = glyph_path(face_font, *face, *glyph_id, cache)?;
+            let k = &(em_px / &Dim::from_i64(i64::from(face_font.units_per_em()))) * scale;
             let sx = px(&k);
             let sy = px(&-k);
             let tx = px(origin_x);
@@ -339,14 +338,15 @@ fn fill_box_rect(
 
 fn glyph_path(
     font: &MathFont,
+    face: GlyphFace,
     glyph_id: u16,
-    cache: &mut HashMap<u16, Path>,
+    cache: &mut HashMap<(GlyphFace, u16), Path>,
 ) -> Result<Path, Error> {
-    if let Some(p) = cache.get(&glyph_id) {
+    if let Some(p) = cache.get(&(face, glyph_id)) {
         return Ok(p.clone());
     }
     let path = outline_path(font, glyph_id)?;
-    cache.insert(glyph_id, path.clone());
+    cache.insert((face, glyph_id), path.clone());
     Ok(path)
 }
 

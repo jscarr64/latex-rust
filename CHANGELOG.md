@@ -1,5 +1,88 @@
 # Changelog
 
+## [4.0.0] — 2026-12-27
+
+Major bump ruled 2026-12-27: `FracStyle` loses `Copy` and five public
+enums gain variants (below).
+
+### Added
+
+- Starred display environments `align*`, `equation*`, `gather*`,
+  `multline*`, `alignat*`, `eqnarray*`: same layout, no auto number,
+  an explicit `\tag` still shows and binds its labels.
+- `alignat` / `alignedat` with the declared `{n}` pair count, and the
+  legacy `eqnarray` rcl triple with per-row numbers.
+- `dcases`, `rcases`, `darray` (display-style cells / right brace),
+  `smallmatrix`, and `subarray{c|l}` (script-style).
+- The mathtools `matrix*` family (`matrix*`, `pmatrix*`, `bmatrix*`,
+  `Bmatrix*`, `vmatrix*`, `Vmatrix*`) with optional `[r]` / `[l]` /
+  `[c]` column alignment.
+- Array `\multicolumn{n}{spec}{body}` (including its border rules),
+  `\cline{a-b}`, and `\hdashline`.
+- amscd `CD` commutative diagrams: `@>>>`, `@<<<`, `@VVV`, `@AAA`,
+  `@=`, `@|`, `@.` with labels, arrows stretched to their column/row.
+
+- User macros: `\newcommand`, `\renewcommand`, `\providecommand`,
+  `\def`, `\gdef`, `\let`, `\DeclareMathOperator` (and starred form),
+  scoped to one parse and to their brace group, bounded expansion.
+  Delimited `\def` parameters and `\edef`/`\expandafter` are honest
+  errors.
+- Extensible arrows `\xmapsto`, `\xRightarrow`, `\xLeftarrow`,
+  `\xleftrightarrow`, `\xLeftrightarrow`, hook/twohead/harpoon forms,
+  `\xlongequal`; accents `\overgroup`, `\undergroup`, `\overparen`,
+  `\underparen`, `\overbracket`, `\underbracket`, `\utilde`,
+  `\Overrightarrow`.
+- Layout: `\smash[t/b]`, `\mathclap`/`\clap`/`\llap`/`\rlap`,
+  `\raisebox`, `\kern`/`\mkern`/`\mskip`/`\mspace`, `\thinspace`,
+  `\medspace`, `\thickspace`, `\enspace`, `\nobreakspace`, `\vspace`,
+  `\mathstrut`, `\displaylimits`, `\operatorname*`, `\sideset`,
+  `\prescript`, `\eqref`, atom wrappers (`\mathop` … `\mathalpha`).
+- Plain-TeX `\atop`, `\brace`, `\brack`, `\above`.
+- Fonts/text: `\bm`, `\bold`, `\Bbb`, `\mathbfit`, `\mathsfit`,
+  `\mathbfsf`, `\mathbffrak`, `\textnormal`, `\textup`, `\textsl`,
+  `\textsc`, `\emph`, size switches, `\ensuremath`, `\textcircled`.
+- Dirac notation `\bra`, `\ket`, `\braket` (delimiters size to
+  content) and `\Bra`, `\Ket`, `\Braket` (fixed `\Big` size,
+  braket-package semantics). A `|` inside `\braket{…|…}` does not
+  stretch; physics-package forms (`\ketbra`, `\dyad`) stay errors.
+- Operators `\argmax`, `\argmin`, `\injlim`, `\projlim`,
+  `\varlimsup`, `\varliminf`, `\hom`, `\coker`; mathtools colon
+  relations; delimiter aliases `\lparen` … `\bracevert`.
+  `data/symbols.tsv` grows 476 → 515 rows.
+
+### Fixed
+
+- `\textsc` renders true small caps: designed `smcp` glyphs from the
+  newly bundled STIX Two Text Regular face (SIL OFL 1.1), capitals
+  staying full capitals. It previously rendered uppercase glyphs at
+  0.8 scale from the Math face. Glyph boxes now carry a `GlyphFace`
+  tag; SVG/PNG/egui draw small caps from the text face and everything
+  else from the math face, with face-keyed glyph caches. No other
+  dimensions change. `\textsl` (italic face) and the shared
+  `\overgroup`/`\overparen` glyph remain documented approximations.
+
+- `\binom`/`\dbinom`/`\tbinom`/`\genfrac` delimiters are sized by
+  TeX's `\delim1`/`\delim2` (σ20/σ21), not by content; `\genfrac`
+  thickness and style arguments are honored, empty delimiter sides parse,
+  and no fraction rule is drawn for binom / zero thickness.
+- `\boxed{x}` counts the framed list's trailing italic correction and
+  now matches xelatex/STIX exactly (w=1.2490em).
+
+### Changed
+
+- `documents/CAPABILITIES.md` rewritten to describe the current crate
+  (it was stale at 1.0.2), including what is not TeX-dimension-verified
+  and what stays out of scope.
+- **Breaking (4.0.0):** `FracStyle` is no longer `Copy` (`\genfrac`
+  carries a `Dim` thickness); new variants on `AccentKind`, `TextStyle`,
+  `SpaceKind`, `MatrixStyle`, and `EnvRow`. Those five enums are now
+  `#[non_exhaustive]`, so future variant additions are additive.
+- Alias spelling is not preserved by `MathNode::to_latex` — accepted,
+  documented behavior: aliases print under their canonical name
+  (`\bm` → `\boldsymbol`, `\thinspace` → `\,`, `\bra{x}` →
+  `\left \langle x\right |`). The tree round-trips; the spelling
+  normalizes, as after TeX expansion.
+
 ## [3.1.0] — 2026-12-24
 
 ### Fixed

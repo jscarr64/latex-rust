@@ -15,11 +15,12 @@ use crate::layout::metrics::MathParams;
 use crate::layout::numbering::NumberingState;
 use crate::layout::space::{atom_space_mu, convert_bin, space_width};
 use crate::layout::style::MathStyle;
-use crate::layout::{BoxContent, MathBox};
+use crate::layout::{BoxContent, GlyphFace, MathBox};
 use crate::parser::DEFAULT_MAX_NESTING_DEPTH;
 use crate::parser::{
-    AccentKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, FracStyle, IntegralKind, MathNode,
-    MatrixStyle, PhantomKind, SpaceKind, TextItem, TextRun, TextStyle,
+    AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, DelimSize, Delimiter, EnvRow,
+    FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextItem,
+    TextRun, TextStyle,
 };
 use crate::style_map::styled_char;
 use crate::symbols::lookup;
@@ -344,9 +345,8 @@ impl Engine<'_> {
                 })
             }
             MathNode::Row(items) => self.row(items, style),
-            MathNode::Fraction(kind, num, den) => {
-                self.fraction(num, den, frac_math_style(*kind, style))
-            }
+            MathNode::Fraction(kind, _, _) => self.fraction(kind, frac_math_style(kind, style)),
+            MathNode::Above(dim, _, _) => self.fraction_thickness(style, Some(dim.clone())),
             MathNode::Radical(deg, rad) => self.radical(deg.as_deref(), rad, style),
             MathNode::Superscript(base, exp) => self.scripts(base, None, Some(exp), style),
             MathNode::Subscript(base, sub) => self.scripts(base, Some(sub), None, style),
@@ -425,19 +425,39 @@ impl Engine<'_> {
                 if let Some(_u) = under {
                     labels = labels.max(&self.take_box()?.width);
                 }
-                // \xrightarrow and \xleftarrow as amsmath's \ext@arrow sets
-                // them: the arrow as wide as the widest label plus 5mu on the
-                // tail side and 9mu on the head side at script size, each
-                // label padded 3mu on the head side, and the whole a relation
+                // Extensible arrows as amsmath's \ext@arrow sets them: the
+                // arrow as wide as the widest label plus 5mu on the tail side
+                // and 9mu on the head side at script size, each label padded
+                // 3mu on the head side, and the whole a relation. The base
+                // symbol names the arrow: (left head, right head, fill).
                 let arrow = match base.as_ref() {
-                    MathNode::Symbol(name) if name == "longrightarrow" => Some('→'),
-                    MathNode::Symbol(name) if name == "longleftarrow" => Some('←'),
+                    MathNode::Symbol(name) => match name.as_str() {
+                        "longrightarrow" => Some((None, Some('→'), '−')),
+                        "longleftarrow" => Some((Some('←'), None, '−')),
+                        "longmapsto" => Some((Some('|'), Some('→'), '−')),
+                        "Longleftarrow" => Some((Some('⇐'), None, '−')),
+                        "Longrightarrow" => Some((None, Some('⇒'), '−')),
+                        "longleftrightarrow" => Some((Some('←'), Some('→'), '−')),
+                        "Longleftrightarrow" => Some((Some('⇐'), Some('⇒'), '−')),
+                        "hookleftarrow" => Some((Some('↩'), None, '−')),
+                        "hookrightarrow" => Some((None, Some('↪'), '−')),
+                        "twoheadleftarrow" => Some((Some('↞'), None, '−')),
+                        "twoheadrightarrow" => Some((None, Some('↠'), '−')),
+                        "leftharpoonup" => Some((Some('↼'), None, '−')),
+                        "leftharpoondown" => Some((Some('↽'), None, '−')),
+                        "rightharpoonup" => Some((None, Some('⇀'), '−')),
+                        "rightharpoondown" => Some((None, Some('⇁'), '−')),
+                        "longequal" => Some((None, None, '=')),
+                        _ => None,
+                    },
                     _ => None,
                 };
-                if let Some(ch) = arrow.filter(|_| over.is_some() || under.is_some()) {
+                if let Some((left, right, fill)) =
+                    arrow.filter(|_| over.is_some() || under.is_some())
+                {
                     let mu = self.params.mu(style.into_script());
                     let needed = &labels + &(mu.clone() * Dim::from_i64(14));
-                    b = self.arrow_fill(ch, &needed, style)?;
+                    b = self.arrow_fill(left, right, fill, &needed, style)?;
                     let tail = mu * Dim::from_i64(3);
                     let padded = |present: bool| -> Result<Option<MathBox>, Error> {
                         if !present {
@@ -445,10 +465,10 @@ impl Engine<'_> {
                         }
                         let label = self.take_box()?;
                         let pad = MathBox::kern(tail.clone());
-                        Ok(Some(MathBox::hpack(if ch == '←' {
-                            vec![pad, label]
-                        } else {
-                            vec![label, pad]
+                        Ok(Some(MathBox::hpack(match (left, right) {
+                            (Some(_), None) => vec![pad, label],
+                            (None, Some(_)) => vec![label, pad],
+                            _ => vec![label],
                         })))
                     };
                     let over_b = padded(over.is_some())?;
@@ -485,6 +505,22 @@ impl Engine<'_> {
             MathNode::Hline => Err(Error::Unsupported {
                 what: "hline outside array".into(),
             }),
+            MathNode::Cline(_, _) => Err(Error::Unsupported {
+                what: "cline outside array".into(),
+            }),
+            MathNode::Hdashline => Err(Error::Unsupported {
+                what: "hdashline outside array".into(),
+            }),
+            // The span is honoured by array_env, which reads it from the
+            // row; anywhere else the body alone would be a fake render,
+            // so matrix() rejects a stray multicolumn before layout.
+            MathNode::Multicolumn(_, _, _) => Ok(Item {
+                class: Some(AtomKind::Inner),
+                bx: self.take_box()?,
+            }),
+            MathNode::CdArrow(_, _, _) => Err(Error::Unsupported {
+                what: "CD arrow outside CD environment".into(),
+            }),
             MathNode::Intertext(_n) => Ok(Item {
                 class: Some(AtomKind::Ord),
                 bx: self.take_box()?,
@@ -516,6 +552,190 @@ impl Engine<'_> {
                     ),
                 })
             }
+            MathNode::Classed(kind, _body) => {
+                let inner = self.take_item()?;
+                Ok(Item {
+                    class: Some(*kind),
+                    bx: inner.bx,
+                })
+            }
+            MathNode::Adjust(kind, body) => {
+                let inner = self.take_item()?;
+                Ok(Item {
+                    class: class_of(body).or(inner.class),
+                    bx: self.adjust_box(kind, inner.bx, style),
+                })
+            }
+            MathNode::EqRef(key) => {
+                let inner = self.reference(key, style)?;
+                let open = self.glyph('(', style)?;
+                let close = self.glyph(')', style)?;
+                Ok(Item {
+                    class: Some(AtomKind::Ord),
+                    bx: MathBox::hpack(vec![open, inner.bx, close]),
+                })
+            }
+            MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+                self.prescript(sup.as_deref(), sub.as_deref(), body, style)
+            }
+            MathNode::OpLimits {
+                mode,
+                base,
+                sub,
+                sup,
+            } => self.op_limits(*mode, base, sub.as_deref(), sup.as_deref(), style),
+        }
+    }
+
+    fn adjust_box(&self, kind: &AdjustKind, mut bx: MathBox, style: MathStyle) -> MathBox {
+        match kind {
+            AdjustKind::SmashBoth => {
+                bx.height = Dim::zero();
+                bx.depth = Dim::zero();
+                bx
+            }
+            AdjustKind::SmashTop => {
+                bx.height = Dim::zero();
+                bx
+            }
+            AdjustKind::SmashBottom => {
+                bx.depth = Dim::zero();
+                bx
+            }
+            AdjustKind::Clap | AdjustKind::Llap | AdjustKind::Rlap => {
+                let width = bx.width.clone();
+                let height = bx.height.clone();
+                let depth = bx.depth.clone();
+                let x = match kind {
+                    AdjustKind::Clap => -(&width / &Dim::from_i64(2)),
+                    AdjustKind::Llap => -width,
+                    _ => Dim::zero(),
+                };
+                MathBox {
+                    width: Dim::zero(),
+                    height,
+                    depth,
+                    italic: Dim::zero(),
+                    shift: Dim::zero(),
+                    content: BoxContent::Overlap(vec![shift_x(bx, x)]),
+                }
+            }
+            AdjustKind::Raise {
+                raise,
+                height,
+                depth,
+            } => {
+                let s = self.params.scale(style);
+                let raise = raise * &s;
+                let new_height = match height {
+                    Some(h) => h * &s,
+                    None => &bx.height + &raise,
+                };
+                let new_depth = match depth {
+                    Some(d) => d * &s,
+                    None => &bx.depth - &raise,
+                };
+                let width = bx.width.clone();
+                MathBox {
+                    width,
+                    height: new_height,
+                    depth: new_depth,
+                    italic: Dim::zero(),
+                    shift: Dim::zero(),
+                    content: BoxContent::Overlap(vec![bx.with_shift(raise)]),
+                }
+            }
+            AdjustKind::Scale { ratio, .. } => {
+                scale_box(&mut bx, ratio);
+                bx
+            }
+        }
+    }
+
+    fn prescript(
+        &self,
+        sup: Option<&MathNode>,
+        sub: Option<&MathNode>,
+        body: &MathNode,
+        style: MathStyle,
+    ) -> Result<Item, Error> {
+        let sup_b = match sup {
+            Some(_) => Some(self.take_box()?),
+            None => None,
+        };
+        let sub_b = match sub {
+            Some(_) => Some(self.take_box()?),
+            None => None,
+        };
+        let body_b = self.take_box()?;
+        let s = self.params.scale(style);
+        let pre = sup_b
+            .as_ref()
+            .map_or(Dim::zero(), |b| b.width.clone())
+            .max(&sub_b.as_ref().map_or(Dim::zero(), |b| b.width.clone()));
+        let sup_shift = if style.is_cramped() {
+            &self.params.superscript_shift_up_cramped * &s
+        } else {
+            &self.params.superscript_shift_up * &s
+        };
+        let sub_shift = &self.params.subscript_shift_down * &s;
+        let mut height = body_b.height.clone();
+        let mut depth = body_b.depth.clone();
+        let mut kids = Vec::new();
+        if let Some(b) = sup_b {
+            height = height.max(&(&b.height + &sup_shift));
+            let x = &pre - &b.width;
+            kids.push(shift_x(b, x).with_shift(sup_shift));
+        }
+        if let Some(b) = sub_b {
+            depth = depth.max(&(&b.depth + &sub_shift));
+            let x = &pre - &b.width;
+            kids.push(shift_x(b, x).with_shift(-sub_shift));
+        }
+        let width = &pre + &body_b.width;
+        kids.push(shift_x(body_b, pre));
+        Ok(Item {
+            class: class_of(body),
+            bx: MathBox {
+                width,
+                height,
+                depth,
+                italic: Dim::zero(),
+                shift: Dim::zero(),
+                content: BoxContent::Overlap(kids),
+            },
+        })
+    }
+
+    fn op_limits(
+        &self,
+        mode: LimitsMode,
+        base: &MathNode,
+        sub: Option<&MathNode>,
+        sup: Option<&MathNode>,
+        style: MathStyle,
+    ) -> Result<Item, Error> {
+        let base_it = self.take_item()?;
+        let as_limits = match mode {
+            LimitsMode::Limits => true,
+            LimitsMode::DisplayLimits => style.is_display(),
+            LimitsMode::NoLimits => false,
+        };
+        if as_limits {
+            let over_b = match sup {
+                Some(_) => Some(self.take_box()?),
+                None => None,
+            };
+            let under_b = match sub {
+                Some(_) => Some(self.take_box()?),
+                None => None,
+            };
+            let mut item = self.limits_around(base_it.bx, over_b, under_b, style);
+            item.class = Some(AtomKind::Op);
+            Ok(item)
+        } else {
+            let class = class_of(base).or(base_it.class);
+            self.attach_scripts_to_box(base_it.bx, class, sub, sup, style, false)
         }
     }
 
@@ -564,6 +784,30 @@ impl Engine<'_> {
         })
     }
 
+    /// One character of a `\\textsc` run, from the bundled STIX Two Text
+    /// face: designed small-cap glyphs (`smcp`) where the face carries
+    /// them, the full-size glyph otherwise (capitals stay capitals, as
+    /// in LaTeX). A character the text face lacks is an honest
+    /// `MissingGlyph` error, never a substituted glyph.
+    fn small_cap_glyph(&self, ch: char, style: MathStyle) -> Result<MathBox, Error> {
+        let text = crate::font::embedded_text_font().ok_or(Error::Unsupported {
+            what: "embedded STIX Two Text face".into(),
+        })?;
+        let g = match text.small_cap_glyph_id(ch) {
+            Some(gid) => text.glyph_id(ch, gid)?,
+            None => text.glyph(ch)?,
+        };
+        let s = self.params.scale(style);
+        Ok(MathBox {
+            width: &g.advance * &s,
+            height: &g.height * &s,
+            depth: &g.depth * &s,
+            italic: Dim::zero(),
+            shift: Dim::zero(),
+            content: BoxContent::glyph_in_face(ch, g.glyph_id, GlyphFace::Text, s),
+        })
+    }
+
     fn space_dim(&self, kind: &SpaceKind, style: MathStyle) -> Dim {
         let mu = self.params.mu(style);
         match kind {
@@ -575,6 +819,8 @@ impl Engine<'_> {
             SpaceKind::Qquad => self.params.em(style) * Dim::from_i64(2),
             SpaceKind::ControlSpace => self.params.em(style) / Dim::from_i64(3),
             SpaceKind::Hspace(d) => d * &self.params.scale(style),
+            SpaceKind::Enspace => self.params.em(style) / Dim::from_i64(2),
+            SpaceKind::NoBreakSpace => self.params.em(style) / Dim::from_i64(3),
         }
     }
 
@@ -586,6 +832,8 @@ impl Engine<'_> {
         for c in s.chars() {
             if c == ' ' {
                 kids.push(MathBox::kern(self.params.mu(style) * Dim::from_i64(4)));
+            } else if ts == TextStyle::Sc {
+                kids.push(self.small_cap_glyph(c, style)?);
             } else {
                 kids.push(self.glyph(styled_char(c, ts), style)?);
             }
@@ -611,7 +859,11 @@ impl Engine<'_> {
                 match item {
                     TextItem::Str(s) => {
                         for c in s.chars() {
-                            kids.push(self.glyph(styled_char(c, cur_style), style)?);
+                            if cur_style == TextStyle::Sc {
+                                kids.push(self.small_cap_glyph(c, style)?);
+                            } else {
+                                kids.push(self.glyph(styled_char(c, cur_style), style)?);
+                            }
                         }
                     }
                     TextItem::Space | TextItem::ControlSpace | TextItem::NoBreakSpace => {
@@ -672,7 +924,14 @@ impl Engine<'_> {
                 return self.large_op(ch, None, None, style, limits);
             }
         }
-        self.text_run(name, TextStyle::Rm, style).map(|mut it| {
+        let shown = match name {
+            "argmax" => "arg max",
+            "argmin" => "arg min",
+            "injlim" => "inj lim",
+            "projlim" => "proj lim",
+            other => other,
+        };
+        self.text_run(shown, TextStyle::Rm, style).map(|mut it| {
             it.class = Some(AtomKind::Op);
             it
         })
@@ -724,8 +983,14 @@ impl Engine<'_> {
         })
     }
 
-    fn fraction(&self, _num: &MathNode, _den: &MathNode, style: MathStyle) -> Result<Item, Error> {
-        let stacked = self.stack_fraction(style)?;
+    fn fraction(&self, kind: &FracStyle, style: MathStyle) -> Result<Item, Error> {
+        self.fraction_thickness(style, frac_thickness(kind))
+    }
+
+    /// Generalized fraction between null delimiters with an explicit rule
+    /// thickness (`\above`, or a `\genfrac` standing alone).
+    fn fraction_thickness(&self, style: MathStyle, thickness: Option<Dim>) -> Result<Item, Error> {
+        let stacked = self.stack_fraction(style, thickness)?;
         // TeX sets a fraction between two null delimiters,
         // \nulldelimiterspace (1.2pt) on each side
         let null = self.null_delimiter_space();
@@ -754,13 +1019,27 @@ impl Engine<'_> {
 
     /// numerator over denominator with the rule between them, without the
     /// delimiters on either side
-    fn stack_fraction(&self, style: MathStyle) -> Result<MathBox, Error> {
+    /// `thickness: None` is the default rule; `Some(0)` is no rule
+    /// (`\binom`, `\genfrac{..}{..}{0pt}`); `Some(d)` is a rule `d` em
+    /// thick, absolute at the root em, as TeX reads the dimen.
+    fn stack_fraction(&self, style: MathStyle, thickness: Option<Dim>) -> Result<MathBox, Error> {
         let num_b = self.take_box()?;
         let den_b = self.take_box()?;
         let s = self.params.scale(style);
         let axis = &self.params.axis_height * &s;
-        let thick = &self.params.fraction_rule_thickness * &s;
-        let half = &thick / &Dim::from_i64(2);
+        let thick = match thickness {
+            None => &self.params.fraction_rule_thickness * &s,
+            Some(d) => d,
+        };
+        // No rule still clears as if the default rule were there: TeX's
+        // atop clearance is a multiple of the default thickness, so the
+        // stack geometry does not collapse when the bar is omitted.
+        let clear_thick = if thick.is_zero() {
+            &self.params.fraction_rule_thickness * &s
+        } else {
+            thick.clone()
+        };
+        let half = &clear_thick / &Dim::from_i64(2);
         let (shift_up0, shift_dn0, gap_num, gap_den) = if style.is_display() {
             (
                 &self.params.fraction_numerator_display_style_shift_up * &s,
@@ -791,11 +1070,15 @@ impl Engine<'_> {
             depth: &den_shift + &den_d,
             italic: Dim::zero(),
             shift: Dim::zero(),
-            content: BoxContent::Overlap(vec![
-                num_c.with_shift(num_shift),
-                bar,
-                den_c.with_shift(-den_shift),
-            ]),
+            content: BoxContent::Overlap(if thick.is_zero() {
+                vec![num_c.with_shift(num_shift), den_c.with_shift(-den_shift)]
+            } else {
+                vec![
+                    num_c.with_shift(num_shift),
+                    bar,
+                    den_c.with_shift(-den_shift),
+                ]
+            }),
         })
     }
 
@@ -1067,21 +1350,39 @@ impl Engine<'_> {
         // take the place of its null ones, and a side left empty is a null
         // delimiter, as in TeX's \genfrac{}{)}
         let own = match body {
-            MathNode::Fraction(kind, _, _) => Some(frac_math_style(*kind, style)),
+            MathNode::Fraction(kind, _, _) => Some((kind, frac_math_style(kind, style))),
             _ => None,
         };
         let body_b = match own {
-            Some(frac_style) => self.stack_fraction(frac_style)?,
+            Some((kind, frac_style)) => self.stack_fraction(frac_style, frac_thickness(kind))?,
             None => self.take_box()?,
         };
-        let s = self.params.scale(style);
+        // A generalized fraction's delimiters are sized by TeX's
+        // \delim1 (display) / \delim2 (otherwise), sigma20/sigma21,
+        // regardless of content; \left..\right sizes to content.
+        let delim_style = own.map_or(style, |(_, frac_style)| frac_style);
+        let s = self.params.scale(delim_style);
         let axis = &self.params.axis_height * &s;
-        let needed = self.delimiter_target(&body_b.height, &body_b.depth, &axis);
+        let needed = match own {
+            Some((_, frac_style)) => {
+                let sigma = if frac_style.is_display() {
+                    Dim::ratio(239, 100)
+                } else {
+                    match frac_style.script_level() {
+                        0 => Dim::ratio(101, 100),
+                        1 => Dim::ratio(1157, 1000),
+                        _ => Dim::ratio(142, 100),
+                    }
+                };
+                &sigma * &s
+            }
+            None => self.delimiter_target(&body_b.height, &body_b.depth, &axis),
+        };
         let side = |d: &Delimiter| -> Result<MathBox, Error> {
             if own.is_some() && matches!(d, Delimiter::Empty) {
                 return Ok(MathBox::kern(self.null_delimiter_space()));
             }
-            Ok(self.center_delimiter(self.delim_box(d, &needed, style)?, &axis))
+            Ok(self.center_delimiter(self.delim_box(d, &needed, delim_style)?, &axis))
         };
         let left = side(open)?;
         let right = side(close)?;
@@ -1575,38 +1876,61 @@ impl Engine<'_> {
         }
     }
 
-    /// an arrow `needed` wide as amsmath's \arrowfill@ draws it: a minus
-    /// at the tail, minus signs over the length, the head at the other end,
-    /// tail and head each overlapping the fill by 7mu and the fill's pieces
-    /// one another by 2mu a side; never shorter than tail and head with
-    /// their overlap
-    fn arrow_fill(&self, head: char, needed: &Dim, style: MathStyle) -> Result<MathBox, Error> {
-        let tip = self.glyph(head, style)?;
-        let bar = self.glyph('\u{2212}', style)?;
+    /// An extensible arrow `needed` wide as amsmath's \arrowfill@ draws
+    /// it: minus signs (or `fill`) over the length, a head at either end
+    /// where the arrow has one, tail and head each overlapping the fill by
+    /// 7mu and the fill's pieces one another by 2mu a side; never shorter
+    /// than the two end pieces with their overlap.
+    fn arrow_fill(
+        &self,
+        left: Option<char>,
+        right: Option<char>,
+        fill: char,
+        needed: &Dim,
+        style: MathStyle,
+    ) -> Result<MathBox, Error> {
+        let bar = self.glyph(fill, style)?;
+        let left_b = match left {
+            Some(ch) => self.glyph(ch, style)?,
+            None => bar.clone(),
+        };
+        let right_b = match right {
+            Some(ch) => self.glyph(ch, style)?,
+            None => bar.clone(),
+        };
         let mu = self.params.mu(style);
         let seven = mu.clone() * Dim::from_i64(7);
-        let least = &(&tip.width + &bar.width) - &(seven.clone() * Dim::from_i64(2));
+        let least = &(&left_b.width + &right_b.width) - &(seven * Dim::from_i64(2));
         let width = needed.max(&least);
-        let height = tip.height.max(&bar.height);
-        let depth = tip.depth.max(&bar.depth);
+        let height = left_b.height.max(&right_b.height).max(&bar.height);
+        let depth = left_b.depth.max(&right_b.depth).max(&bar.depth);
         let at = |x: Dim, b: &MathBox| MathBox::hpack(vec![MathBox::kern(x), b.clone()]);
         let nine = mu.clone() * Dim::from_i64(9);
-        // where the tail and head sit, and the first and last fill bar: a
-        // fill piece is the bar with 2mu taken off each side, the fill
-        // running from 7mu inside the tail to 7mu inside the head
-        let (tip_at, tail_at, first, last) = if head == '←' {
-            let tail_at = &width - &bar.width;
-            (Dim::zero(), tail_at.clone(), &tip.width - &nine, tail_at)
+        let right_at = &width - &right_b.width;
+        // The first and last fill piece: a fill piece is the bar with 2mu
+        // taken off each side, the fill running from 7mu inside the left
+        // piece to 7mu inside the right piece. A lone left head keeps the
+        // original \xleftarrow placement, its last fill piece under the
+        // tail bar at the right end.
+        let first = if left.is_some() {
+            &left_b.width - &nine
         } else {
-            let tip_at = &width - &tip.width;
-            let last = &(&tip_at + &nine) - &bar.width;
-            (tip_at, Dim::zero(), &bar.width - &nine, last)
+            &bar.width - &nine
         };
-        let mut kids = vec![at(tail_at, &bar)];
+        let last = if left.is_some() && right.is_none() {
+            right_at.clone()
+        } else {
+            &(&right_at + &nine) - &bar.width
+        };
+        let mut kids = Vec::new();
         let step = &bar.width - &(mu * Dim::from_i64(4));
-        // a fill shorter than its pieces' overlaps has none: the tail lies
-        // under the head
-        if first.cmp(&last).is_some_and(|o| o != Ordering::Greater) {
+        // a fill shorter than its pieces' overlaps has none: the end
+        // pieces lie over one another
+        if first.cmp(&last).is_some_and(|o| o != Ordering::Greater)
+            && step
+                .cmp(&Dim::zero())
+                .is_some_and(|o| o == Ordering::Greater)
+        {
             let mut x = first;
             while x.cmp(&last).is_some_and(|o| o == Ordering::Less) {
                 kids.push(at(x.clone(), &bar));
@@ -1614,7 +1938,8 @@ impl Engine<'_> {
             }
             kids.push(at(last, &bar));
         }
-        kids.push(at(tip_at, &tip));
+        kids.push(at(Dim::zero(), &left_b));
+        kids.push(at(right_at, &right_b));
         Ok(MathBox {
             width,
             height,
@@ -2109,22 +2434,49 @@ impl Engine<'_> {
                 class: Some(AtomKind::Inner),
             });
         }
+        if !matches!(style_m, MatrixStyle::Array | MatrixStyle::Darray) {
+            for row in rows {
+                if let EnvRow::Cells { cells, .. } = row {
+                    if cells.iter().any(contains_multicolumn) {
+                        return Err(Error::Unsupported {
+                            what: "multicolumn outside array".into(),
+                        });
+                    }
+                }
+            }
+        }
         let body_style = if style_m.is_display_env() {
             MathStyle::Display
         } else {
             style
         };
         match style_m {
-            MatrixStyle::Align => self.align_env(rows, body_style, true),
-            MatrixStyle::Aligned => self.amsmath_aligned(rows, body_style),
-            MatrixStyle::Split => self.align_env(rows, body_style, false),
-            MatrixStyle::Gather => self.gather_env(rows, body_style),
+            // Starred forms share the numbered layout; the numbering pass
+            // assigns them no auto number (a \tag still shows).
+            MatrixStyle::Align
+            | MatrixStyle::AlignStar
+            | MatrixStyle::Alignat
+            | MatrixStyle::AlignatStar => self.align_env(rows, body_style, AlignKind::Numbered),
+            MatrixStyle::Eqnarray | MatrixStyle::EqnarrayStar => {
+                self.align_env(rows, body_style, AlignKind::Eqnarray)
+            }
+            MatrixStyle::Aligned | MatrixStyle::Alignedat => self.amsmath_aligned(rows, body_style),
+            MatrixStyle::Split => self.align_env(rows, body_style, AlignKind::Unnumbered),
+            MatrixStyle::Gather | MatrixStyle::GatherStar => self.gather_env(rows, body_style),
             MatrixStyle::Gathered => self.gathered_env(rows, body_style),
-            MatrixStyle::Multline => self.multline_env(rows, body_style),
-            MatrixStyle::Equation => self.equation_env(rows, body_style),
-            MatrixStyle::Array => self.array_env(spec, rows, body_style),
-            MatrixStyle::Cases => self.cases_env(rows, body_style),
-            _ => self.centered_matrix(style_m, rows, body_style),
+            MatrixStyle::Multline | MatrixStyle::MultlineStar => {
+                self.multline_env(rows, body_style)
+            }
+            MatrixStyle::Equation | MatrixStyle::EquationStar => {
+                self.equation_env(rows, body_style)
+            }
+            MatrixStyle::Array | MatrixStyle::Darray => self.array_env(spec, rows, body_style),
+            MatrixStyle::Cases | MatrixStyle::Rcases => self.cases_env(style_m, rows, body_style),
+            // dcases cells are display style (walk plans them so); the
+            // brace and axis follow display too.
+            MatrixStyle::Dcases => self.cases_env(style_m, rows, MathStyle::Display),
+            MatrixStyle::Cd => self.cd_env(rows, body_style),
+            _ => self.centered_matrix(style_m, spec, rows, body_style),
         }
     }
 
@@ -2134,6 +2486,7 @@ impl Engine<'_> {
     fn centered_matrix(
         &self,
         style_m: MatrixStyle,
+        spec: &[ColSpec],
         rows: &[EnvRow],
         style: MathStyle,
     ) -> Result<Item, Error> {
@@ -2141,16 +2494,35 @@ impl Engine<'_> {
 
         let cells = self.layout_environment_rows(&data, MathStyle::Text)?;
 
-        let column_gap = self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2);
+        // smallmatrix / subarray rows are script style (walk plans them
+        // so): a thin space between smallmatrix columns, and the row
+        // strut / baseline scaled to script size. subarray is one
+        // column aligned as its {c} / {l} argument says.
+        let script = matches!(style_m, MatrixStyle::Smallmatrix | MatrixStyle::Subarray);
+        let column_gap = if style_m == MatrixStyle::Smallmatrix {
+            self.params.mu(MathStyle::Script) * Dim::from_i64(3)
+        } else if style_m == MatrixStyle::Subarray {
+            Dim::zero()
+        } else {
+            self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2)
+        };
+        let align = if style_m == MatrixStyle::Subarray || style_m.is_matrix_star_family() {
+            spec.first().copied().unwrap_or(ColSpec::Center)
+        } else {
+            ColSpec::Center
+        };
 
-        let baseline_skip = self.tex_points_in_root_em(TEX_BASELINE_SKIP_PT);
+        let mut baseline_skip = self.tex_points_in_root_em(TEX_BASELINE_SKIP_PT);
+        if script {
+            baseline_skip = &baseline_skip * &self.params.scale(MathStyle::Script);
+        }
         let line_skip = self.tex_points_in_root_em(TEX_LINE_SKIP_PT);
 
         let packed_rows = self.build_amsmath_rows(
             cells,
             &column_gap,
             &baseline_skip,
-            |_| ColSpec::Center,
+            |_| align,
             |column| column > 0,
         );
 
@@ -2166,7 +2538,12 @@ impl Engine<'_> {
         })
     }
 
-    fn cases_env(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
+    fn cases_env(
+        &self,
+        style_m: MatrixStyle,
+        rows: &[EnvRow],
+        style: MathStyle,
+    ) -> Result<Item, Error> {
         let data = data_cells(rows)?;
 
         let cells = self.layout_environment_rows(&data, MathStyle::Text)?;
@@ -2187,7 +2564,13 @@ impl Engine<'_> {
 
         let stack = self.center_amsmath_stack(packed_rows, &gaps, style);
 
-        let bx = self.wrap_amsmath_stack(stack, (Some('{'), None), style)?;
+        // rcases puts the brace on the right; cases / dcases on the left.
+        let delims = if style_m == MatrixStyle::Rcases {
+            (None, Some('}'))
+        } else {
+            (Some('{'), None)
+        };
+        let bx = self.wrap_amsmath_stack(stack, delims, style)?;
 
         Ok(Item {
             class: Some(AtomKind::Inner),
@@ -2197,7 +2580,7 @@ impl Engine<'_> {
 
     fn amsmath_aligned(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
         if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
-            return self.align_env(rows, style, false);
+            return self.align_env(rows, style, AlignKind::Unnumbered);
         }
 
         let mut cells = Vec::with_capacity(rows.len());
@@ -2420,14 +2803,14 @@ impl Engine<'_> {
         Ok(shifted_hpack(children))
     }
 
-    fn align_env(&self, rows: &[EnvRow], style: MathStyle, numbered: bool) -> Result<Item, Error> {
+    fn align_env(&self, rows: &[EnvRow], style: MathStyle, kind: AlignKind) -> Result<Item, Error> {
         let mut math_rows: Vec<Vec<MathBox>> = Vec::new();
         let mut nums: Vec<Option<MathBox>> = Vec::new();
         let mut extras: Vec<RowKind> = Vec::new();
         let mut ncols = 0;
         for row in rows {
             match row {
-                EnvRow::Hline => {
+                EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                     extras.push(RowKind::Hline);
                 }
                 EnvRow::Intertext(_) => {
@@ -2441,7 +2824,7 @@ impl Engine<'_> {
                     ncols = ncols.max(rboxes.len());
                     math_rows.push(rboxes);
                     extras.push(RowKind::Cells);
-                    if numbered {
+                    if kind.numbered() {
                         nums.push(match self.take_number() {
                             Some(s) => Some(self.number_box(&s, MathStyle::Text)?),
                             None => None,
@@ -2450,7 +2833,7 @@ impl Engine<'_> {
                 }
             }
         }
-        self.finish_align(math_rows, nums, extras, ncols, style, numbered)
+        self.finish_align(math_rows, nums, extras, ncols, style, kind)
     }
 
     fn finish_align(
@@ -2460,7 +2843,7 @@ impl Engine<'_> {
         extras: Vec<RowKind>,
         ncols: usize,
         style: MathStyle,
-        numbered: bool,
+        kind: AlignKind,
     ) -> Result<Item, Error> {
         let mut col_w = vec![Dim::zero(); ncols];
         for row in &math_rows {
@@ -2474,9 +2857,9 @@ impl Engine<'_> {
         let mut mi = 0;
         for extra in extras {
             match extra {
-                RowKind::Hline => {
+                RowKind::Hline | RowKind::Rules(_) => {
                     return Err(Error::Unsupported {
-                        what: "hline in align".into(),
+                        what: "rule row in alignment environment".into(),
                     });
                 }
                 RowKind::Intertext(t) => {
@@ -2492,18 +2875,33 @@ impl Engine<'_> {
                     let mut parts = Vec::new();
                     let row = pad_row(math_rows[mi].clone(), ncols);
                     for (j, cell) in row.into_iter().enumerate() {
-                        if j > 0 && j % 2 == 0 {
-                            parts.push(MathBox::kern(pair_sep.clone()));
-                        }
-                        let align = if j % 2 == 0 {
-                            ColSpec::Right
+                        if kind == AlignKind::Eqnarray {
+                            // eqnarray is one rcl triple: right, centred
+                            // relation, left, with the pair separation
+                            // around the relation column.
+                            if j > 0 {
+                                parts.push(MathBox::kern(pair_sep.clone()));
+                            }
+                            let align = match j % 3 {
+                                0 => ColSpec::Right,
+                                1 => ColSpec::Center,
+                                _ => ColSpec::Left,
+                            };
+                            parts.push(align_in(cell, &col_w[j], align));
                         } else {
-                            ColSpec::Left
-                        };
-                        parts.push(align_in(cell, &col_w[j], align));
+                            if j > 0 && j % 2 == 0 {
+                                parts.push(MathBox::kern(pair_sep.clone()));
+                            }
+                            let align = if j % 2 == 0 {
+                                ColSpec::Right
+                            } else {
+                                ColSpec::Left
+                            };
+                            parts.push(align_in(cell, &col_w[j], align));
+                        }
                     }
                     let mut body = MathBox::hpack(parts);
-                    if numbered {
+                    if kind.numbered() {
                         body = self.attach_number(body, nums[mi].clone(), style);
                     }
                     packed.push(body);
@@ -2608,9 +3006,9 @@ impl Engine<'_> {
         let mut kinds = Vec::new();
         for row in rows {
             match row {
-                EnvRow::Hline => {
+                EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                     return Err(Error::Unsupported {
-                        what: "hline in gather".into(),
+                        what: "rule row in gather".into(),
                     });
                 }
                 EnvRow::Intertext(_) => {
@@ -2640,7 +3038,7 @@ impl Engine<'_> {
                     packed.push(self.attach_number(body, num, style));
                     bi += 1;
                 }
-                RowKind::Hline => {}
+                RowKind::Hline | RowKind::Rules(_) => {}
             }
         }
         Ok(Item {
@@ -2704,6 +3102,196 @@ impl Engine<'_> {
         })
     }
 
+    /// amscd `CD`: a grid of objects and arrow cells. Horizontal arrows
+    /// stretch to their column, vertical arrows to their row; labels
+    /// sit above/below (horizontal) or left/right (vertical) in script
+    /// style (the walk plans them so).
+    fn cd_env(&self, rows: &[EnvRow], style: MathStyle) -> Result<Item, Error> {
+        let data = data_cells(rows)?;
+        enum Cell {
+            Object(Box<MathBox>),
+            Arrow(Box<(CdArrowKind, Option<MathBox>, Option<MathBox>)>),
+        }
+        let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(data.len());
+        for row in &data {
+            let mut cells = Vec::with_capacity(row.len());
+            for cell in row {
+                if let MathNode::CdArrow(kind, first, second) = cell {
+                    let first = if first.is_some() {
+                        Some(self.take_box()?)
+                    } else {
+                        None
+                    };
+                    let second = if second.is_some() {
+                        Some(self.take_box()?)
+                    } else {
+                        None
+                    };
+                    cells.push(Cell::Arrow(Box::new((*kind, first, second))));
+                } else {
+                    if contains_multicolumn(cell) {
+                        return Err(Error::Unsupported {
+                            what: "multicolumn in CD".into(),
+                        });
+                    }
+                    cells.push(Cell::Object(Box::new(self.take_box()?)));
+                }
+            }
+            grid.push(cells);
+        }
+        let ncols = grid.iter().map(Vec::len).max().unwrap_or(0);
+        let em = self.params.em(style);
+        let axis = &self.params.axis_height * &self.params.scale(style);
+        let thin = self.params.mu(style) * Dim::from_i64(3);
+        // Column widths: objects as they are; a horizontal arrow at
+        // least 2em and at least its widest label; a vertical arrow
+        // its glyph plus side labels.
+        let mut col_w = vec![Dim::zero(); ncols];
+        for row in &grid {
+            for (j, cell) in row.iter().enumerate() {
+                let w = match cell {
+                    Cell::Object(bx) => bx.width.clone(),
+                    Cell::Arrow(arrow) => {
+                        let (kind, first, second) = &**arrow;
+                        match kind {
+                            CdArrowKind::Right | CdArrowKind::Left | CdArrowKind::Equal => {
+                                let mut w = &em * &Dim::from_i64(2);
+                                for label in [first, second].into_iter().flatten() {
+                                    w = w.max(&label.width);
+                                }
+                                w
+                            }
+                            CdArrowKind::Down | CdArrowKind::Up => {
+                                let mut w = self
+                                    .glyph(
+                                        if *kind == CdArrowKind::Down {
+                                            '↓'
+                                        } else {
+                                            '↑'
+                                        },
+                                        style,
+                                    )?
+                                    .width
+                                    .clone();
+                                for label in [first, second].into_iter().flatten() {
+                                    w = &w + &thin + &label.width;
+                                }
+                                w
+                            }
+                            CdArrowKind::Parallel => self.glyph('‖', style)?.width.clone(),
+                            CdArrowKind::Empty => Dim::zero(),
+                        }
+                    }
+                };
+                col_w[j] = col_w[j].max(&w);
+            }
+        }
+        // Row spans for vertical arrows: at least 1.8em, at least the
+        // tallest object or side label in the row.
+        let mut row_span = Vec::with_capacity(grid.len());
+        for row in &grid {
+            let mut span = &em * &Dim::ratio(9, 5);
+            for cell in row {
+                match cell {
+                    Cell::Object(bx) => span = span.max(&(&bx.height + &bx.depth)),
+                    Cell::Arrow(arrow) => {
+                        let (_, first, second) = &**arrow;
+                        for label in [first, second].into_iter().flatten() {
+                            span = span.max(&(&label.height + &label.depth));
+                        }
+                    }
+                }
+            }
+            row_span.push(span);
+        }
+        let mut packed_rows: Vec<Vec<MathBox>> = Vec::with_capacity(grid.len());
+        for (i, row) in grid.into_iter().enumerate() {
+            let mut cells = Vec::with_capacity(row.len());
+            for (j, cell) in row.into_iter().enumerate() {
+                let bx = match cell {
+                    Cell::Object(bx) => *bx,
+                    Cell::Arrow(arrow) => {
+                        let (kind, first, second) = *arrow;
+                        match kind {
+                            CdArrowKind::Right | CdArrowKind::Left => {
+                                let (left, right) = if kind == CdArrowKind::Right {
+                                    (None, Some('→'))
+                                } else {
+                                    (Some('←'), None)
+                                };
+                                let arrow = self.arrow_fill(left, right, '−', &col_w[j], style)?;
+                                self.limits_around(arrow, first, second, style).bx
+                            }
+                            CdArrowKind::Equal => {
+                                // Two rules centred on the axis.
+                                let thick = self.params.fraction_rule_thickness.clone()
+                                    * self.params.scale(style);
+                                let half = &thick / &Dim::from_i64(2);
+                                let offset = &axis + &(&thick * &Dim::ratio(3, 2));
+                                let bar = |shift: Dim| {
+                                    MathBox::rule(col_w[j].clone(), half.clone(), half.clone())
+                                        .with_shift(shift)
+                                };
+                                MathBox {
+                                    width: col_w[j].clone(),
+                                    height: &offset + &half,
+                                    depth: (&thick * &Dim::ratio(3, 2) - &axis).clamp_nonneg(),
+                                    italic: Dim::zero(),
+                                    shift: Dim::zero(),
+                                    content: BoxContent::Overlap(vec![
+                                        bar(offset),
+                                        bar(&axis - &(&thick * &Dim::ratio(3, 2))),
+                                    ]),
+                                }
+                            }
+                            CdArrowKind::Down | CdArrowKind::Up | CdArrowKind::Parallel => {
+                                let ch = match kind {
+                                    CdArrowKind::Down => '↓',
+                                    CdArrowKind::Up => '↑',
+                                    _ => '‖',
+                                };
+                                let arrow = self.sized_glyph(ch, &row_span[i], style)?;
+                                let arrow = self.center_delimiter(arrow, &axis);
+                                let mut parts = Vec::new();
+                                if let Some(label) = first {
+                                    let shift = &axis - &(&label.height / &Dim::from_i64(2));
+                                    parts.push(label.with_shift(shift));
+                                    parts.push(MathBox::kern(thin.clone()));
+                                }
+                                parts.push(arrow);
+                                if let Some(label) = second {
+                                    parts.push(MathBox::kern(thin.clone()));
+                                    let shift = &axis - &(&label.height / &Dim::from_i64(2));
+                                    parts.push(label.with_shift(shift));
+                                }
+                                shifted_hpack(parts)
+                            }
+                            CdArrowKind::Empty => MathBox::empty(),
+                        }
+                    }
+                };
+                cells.push(bx);
+            }
+            packed_rows.push(cells);
+        }
+        let column_gap = self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2);
+        let baseline_skip = self.tex_points_in_root_em(TEX_BASELINE_SKIP_PT);
+        let packed = self.build_amsmath_rows(
+            packed_rows,
+            &column_gap,
+            &baseline_skip,
+            |_| ColSpec::Center,
+            |column| column > 0,
+        );
+        let gaps = self.aligned_interrow_gaps(&packed);
+        let stack = self.center_amsmath_stack(packed, &gaps, style);
+        let bx = self.wrap_amsmath_stack(stack, (None, None), style)?;
+        Ok(Item {
+            class: Some(AtomKind::Inner),
+            bx,
+        })
+    }
+
     fn array_env(
         &self,
         spec: &[ColSpec],
@@ -2719,22 +3307,66 @@ impl Engine<'_> {
         // Between two adjacent rules TeX leaves `\doublerulesep` minus one
         // rule thickness of space.
         let double_gap = &double_rule_sep - &thick;
+        // One entry per written cell: its span and, for \multicolumn, the
+        // spec it carries. Ordinary cells span one column.
+        #[derive(Clone)]
+        struct CellInfo {
+            span: usize,
+            multi_spec: Option<Vec<ColSpec>>,
+        }
         let mut kinds = Vec::new();
         let mut data: Vec<Vec<MathBox>> = Vec::new();
+        let mut infos: Vec<Vec<CellInfo>> = Vec::new();
         let mut ncols_data = 0;
+        let mut has_multicolumn = false;
         for row in rows {
             match row {
                 EnvRow::Hline => kinds.push(RowKind::Hline),
+                // Consecutive \cline / \hdashline share one boundary and
+                // one rule thickness, as in TeX.
+                EnvRow::Cline(a, b) => match kinds.last_mut() {
+                    Some(RowKind::Rules(segs)) => segs.push(RuleSeg::Cline(*a, *b)),
+                    _ => kinds.push(RowKind::Rules(vec![RuleSeg::Cline(*a, *b)])),
+                },
+                EnvRow::Hdashline => match kinds.last_mut() {
+                    Some(RowKind::Rules(segs)) => segs.push(RuleSeg::Hdashline),
+                    _ => kinds.push(RowKind::Rules(vec![RuleSeg::Hdashline])),
+                },
                 EnvRow::Intertext(_) => {
                     kinds.push(RowKind::Intertext(Box::new(self.take_box()?)));
                 }
                 EnvRow::Cells { cells, .. } => {
                     let mut rboxes = Vec::new();
-                    for _cell in cells {
+                    let mut rinfos = Vec::new();
+                    let mut row_cols = 0;
+                    for cell in cells {
                         rboxes.push(self.take_box()?);
+                        let info = match cell {
+                            MathNode::Multicolumn(span, mspec, _) => {
+                                has_multicolumn = true;
+                                CellInfo {
+                                    span: *span,
+                                    multi_spec: Some(mspec.clone()),
+                                }
+                            }
+                            _ => {
+                                if contains_multicolumn(cell) {
+                                    return Err(Error::Unsupported {
+                                        what: "multicolumn not at the start of a cell".into(),
+                                    });
+                                }
+                                CellInfo {
+                                    span: 1,
+                                    multi_spec: None,
+                                }
+                            }
+                        };
+                        row_cols += info.span;
+                        rinfos.push(info);
                     }
-                    ncols_data = ncols_data.max(rboxes.len());
+                    ncols_data = ncols_data.max(row_cols);
                     data.push(rboxes);
+                    infos.push(rinfos);
                     kinds.push(RowKind::Cells);
                 }
             }
@@ -2749,27 +3381,13 @@ impl Engine<'_> {
             spec.push(ColSpec::Center);
             ndata += 1;
         }
-        for row in &mut data {
-            while row.len() < ndata {
-                row.push(MathBox::empty());
-            }
-        }
-        // A rule track has zero width: TeX draws the rule centred in the
-        // intercolumn gap, so it adds nothing to the table width. The rule
-        // itself is drawn later, as an overlay.
-        let mut col_w: Vec<Dim> = vec![Dim::zero(); spec.len()];
-        for row in &data {
-            let mut dj = 0;
-            for (j, sp) in spec.iter().enumerate() {
-                if sp.is_rule() {
-                    continue;
-                }
-                if dj < row.len() {
-                    col_w[j] = col_w[j].max(&row[dj].width);
-                }
-                dj += 1;
-            }
-        }
+        // Data column -> spec track index.
+        let data_track: Vec<usize> = spec
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.is_rule())
+            .map(|(j, _)| j)
+            .collect();
         // Gap between adjacent spec tracks. A vertical rule adds no width:
         // a single rule between two columns splits the ordinary column gap
         // in half on each side, a `||` group adds `\doublerulesep` between
@@ -2812,12 +3430,65 @@ impl Engine<'_> {
                 }
             })
             .collect();
+        // Column widths: single-span cells first, then a multicolumn
+        // wider than its columns (plus the gaps between them) spreads
+        // the excess evenly over the columns it spans.
+        let mut col_w: Vec<Dim> = vec![Dim::zero(); spec.len()];
+        for (row, rinfos) in data.iter().zip(&infos) {
+            let mut dj = 0;
+            for (cell, info) in row.iter().zip(rinfos) {
+                if info.span == 1 && dj < ndata {
+                    let j = data_track[dj];
+                    col_w[j] = col_w[j].max(&cell.width);
+                }
+                dj += info.span;
+            }
+        }
+        let span_width = |col_w: &[Dim], dj: usize, span: usize| -> Dim {
+            let first = data_track[dj];
+            let last = data_track[dj + span - 1];
+            let mut w = Dim::zero();
+            for j in first..=last {
+                if j > first {
+                    w = &w + &gaps[j - 1];
+                }
+                w = &w + &col_w[j];
+            }
+            w
+        };
+        for (row, rinfos) in data.iter().zip(&infos) {
+            let mut dj = 0;
+            for (cell, info) in row.iter().zip(rinfos) {
+                if info.span > 1 && dj + info.span <= ndata {
+                    let have = span_width(&col_w, dj, info.span);
+                    if cell.width.cmp(&have) == Some(std::cmp::Ordering::Greater) {
+                        let excess = &(&cell.width - &have) / &Dim::from_i64(info.span as i64);
+                        for k in 0..info.span {
+                            let j = data_track[dj + k];
+                            col_w[j] = &col_w[j] + &excess;
+                        }
+                    }
+                }
+                dj += info.span;
+            }
+        }
         let mut table_w = Dim::zero();
         for (j, _) in spec.iter().enumerate() {
             if j > 0 {
                 table_w = &table_w + &gaps[j - 1];
             }
             table_w = &table_w + &col_w[j];
+        }
+        let mut track_x: Vec<Dim> = Vec::with_capacity(spec.len());
+        {
+            let mut x = Dim::zero();
+            for (j, _) in spec.iter().enumerate() {
+                if j > 0 {
+                    x = &x + &gaps[j - 1];
+                }
+                track_x.push(x.clone());
+                x = &x + &col_w[j];
+            }
         }
         // A horizontal rule adds only its own thickness, split evenly
         // between height and depth: TeX grows a box with a rule at its
@@ -2828,6 +3499,9 @@ impl Engine<'_> {
         // boundary, whether or not rules intervene.
         let half_thick = &thick / &Dim::from_i64(2);
         let mut packed = Vec::new();
+        // Which data row each packed child is (for segmented vertical
+        // rules when a multicolumn is present); None for glue/rules.
+        let mut packed_row: Vec<Option<usize>> = Vec::new();
         let mut di = 0;
         let mut prev_hline = false;
         let mut seen_row = false;
@@ -2836,106 +3510,284 @@ impl Engine<'_> {
                 RowKind::Hline => {
                     if prev_hline {
                         packed.push(sep_row(double_gap.clone()));
+                        packed_row.push(None);
                     }
                     packed.push(MathBox::rule(
                         table_w.clone(),
                         half_thick.clone(),
                         half_thick.clone(),
                     ));
+                    packed_row.push(None);
+                    prev_hline = true;
+                }
+                RowKind::Rules(segs) => {
+                    if prev_hline {
+                        packed.push(sep_row(double_gap.clone()));
+                        packed_row.push(None);
+                    }
+                    let mut layers = Vec::new();
+                    for seg in &segs {
+                        match seg {
+                            RuleSeg::Cline(a, b) => {
+                                if *b > ndata {
+                                    return Err(Error::Unsupported {
+                                        what: format!(
+                                            "cline {a}-{b} past the last column ({ndata})"
+                                        ),
+                                    });
+                                }
+                                let first = data_track[a - 1];
+                                let last = data_track[b - 1];
+                                // The rule covers its columns and half
+                                // the gap on each side, flush at the
+                                // table edges.
+                                let left_ext = if first == 0 {
+                                    Dim::zero()
+                                } else {
+                                    &gaps[first - 1] / &Dim::from_i64(2)
+                                };
+                                let right_ext = if last + 1 >= spec.len() {
+                                    Dim::zero()
+                                } else {
+                                    &gaps[last] / &Dim::from_i64(2)
+                                };
+                                let x = &track_x[first] - &left_ext;
+                                let w = &(&track_x[last] + &col_w[last] + &right_ext) - &x;
+                                layers.push(MathBox::hpack(vec![
+                                    MathBox::kern(x),
+                                    MathBox::rule(w, half_thick.clone(), half_thick.clone()),
+                                ]));
+                            }
+                            RuleSeg::Hdashline => {
+                                layers.push(self.dashed_rule(&table_w, &half_thick));
+                            }
+                        }
+                    }
+                    let row = if layers.len() == 1 {
+                        let mut layer = layers.pop().unwrap_or_else(MathBox::empty);
+                        layer.width = table_w.clone();
+                        layer.height = half_thick.clone();
+                        layer.depth = half_thick.clone();
+                        layer
+                    } else {
+                        MathBox {
+                            width: table_w.clone(),
+                            height: half_thick.clone(),
+                            depth: half_thick.clone(),
+                            italic: Dim::zero(),
+                            shift: Dim::zero(),
+                            content: BoxContent::Overlap(layers),
+                        }
+                    };
+                    packed.push(row);
+                    packed_row.push(None);
                     prev_hline = true;
                 }
                 RowKind::Intertext(t) => {
                     if !packed.is_empty() {
                         packed.push(sep_row(row_sep.clone()));
+                        packed_row.push(None);
                     }
                     packed.push(*t);
+                    packed_row.push(None);
                     seen_row = true;
                     prev_hline = false;
                 }
                 RowKind::Cells => {
                     if seen_row {
                         packed.push(sep_row(row_sep.clone()));
+                        packed_row.push(None);
                     }
                     let row = &data[di];
+                    let rinfos = &infos[di];
                     let mut parts = Vec::new();
                     let mut dj = 0;
-                    for (j, sp) in spec.iter().enumerate() {
+                    let mut ci = 0;
+                    let mut j = 0;
+                    while j < spec.len() {
+                        if spec[j].is_rule() {
+                            if j > 0 {
+                                parts.push(MathBox::kern(gaps[j - 1].clone()));
+                            }
+                            // Zero-width track: the rule is an overlay.
+                            parts.push(MathBox::kern(Dim::zero()));
+                            j += 1;
+                            continue;
+                        }
                         if j > 0 {
                             parts.push(MathBox::kern(gaps[j - 1].clone()));
                         }
-                        if sp.is_rule() {
-                            // Zero-width track: the rule is an overlay.
-                            parts.push(MathBox::kern(Dim::zero()));
-                        } else {
-                            let cell = row.get(dj).cloned().unwrap_or_else(MathBox::empty);
-                            parts.push(align_in(cell, &col_w[j], *sp));
-                            dj += 1;
-                        }
+                        let info = rinfos.get(ci);
+                        let span = info.map_or(1, |i| i.span).min(ndata - dj);
+                        let cell = row.get(ci).cloned().unwrap_or_else(MathBox::empty);
+                        let align = match info.and_then(|i| i.multi_spec.as_ref()) {
+                            Some(mspec) => mspec
+                                .iter()
+                                .find(|c| !c.is_rule())
+                                .copied()
+                                .unwrap_or(ColSpec::Center),
+                            None => spec[j],
+                        };
+                        let width = span_width(&col_w, dj, span);
+                        parts.push(align_in(cell, &width, align));
+                        dj += span;
+                        ci += 1;
+                        j = data_track[dj - 1] + 1;
                     }
                     packed.push(MathBox::hpack(parts));
+                    packed_row.push(Some(di));
                     di += 1;
                     seen_row = true;
                     prev_hline = false;
                 }
             }
         }
-        let mut table = MathBox::vpack(packed);
-        // Draw each vertical rule once across the complete table, including
-        // row glue and horizontal rules. Per-cell rules leave broken borders.
-        // A rule is drawn centred in the intercolumn gap it sits in, so a
-        // run of rules is centred in its gap as a group; a run at an outer
-        // edge is drawn flush inside the table, which has no outer margin.
-        let mut overlays = Vec::new();
-        let mut track_x: Vec<Dim> = Vec::with_capacity(spec.len());
-        let mut x = Dim::zero();
-        for (j, _) in spec.iter().enumerate() {
-            if j > 0 {
-                x = &x + &gaps[j - 1];
+        // Vertical rule x positions from the preamble, with their track
+        // index. A rule is drawn centred in the intercolumn gap it sits
+        // in, so a run of rules is centred in its gap as a group; a run
+        // at an outer edge is drawn flush inside the table, which has
+        // no outer margin.
+        let mut preamble_rules: Vec<(usize, Dim)> = Vec::new();
+        {
+            let mut j = 0;
+            while j < spec.len() {
+                if !spec[j].is_rule() {
+                    j += 1;
+                    continue;
+                }
+                let start = j;
+                while j < spec.len() && spec[j].is_rule() {
+                    j += 1;
+                }
+                let end = j - 1;
+                let count = end - start + 1;
+                let gap_before = if start > 0 {
+                    gaps[start - 1].clone()
+                } else {
+                    Dim::zero()
+                };
+                let gap_after = if end + 1 < spec.len() {
+                    gaps[end].clone()
+                } else {
+                    Dim::zero()
+                };
+                let span_start = &track_x[start] - &gap_before;
+                let span_end = &track_x[end] + &gap_after;
+                let group_width = &thick * &Dim::from_i64(count as i64)
+                    + &double_rule_sep * &Dim::from_i64((count - 1) as i64);
+                let group_left = if start == 0 {
+                    span_start.clone()
+                } else if end + 1 == spec.len() {
+                    &span_end - &group_width
+                } else {
+                    let span = &span_end - &span_start;
+                    let spare = &span - &group_width;
+                    &span_start + &(&spare / &Dim::from_i64(2))
+                };
+                for i in 0..count {
+                    let rule_x =
+                        &group_left + &(&thick + &double_rule_sep) * &Dim::from_i64(i as i64);
+                    preamble_rules.push((start + i, rule_x));
+                }
             }
-            track_x.push(x.clone());
-            x = &x + &col_w[j];
         }
-        let mut j = 0;
-        while j < spec.len() {
-            if !spec[j].is_rule() {
-                j += 1;
-                continue;
-            }
-            let start = j;
-            while j < spec.len() && spec[j].is_rule() {
-                j += 1;
-            }
-            let end = j - 1;
-            let count = end - start + 1;
-            let gap_before = if start > 0 {
-                gaps[start - 1].clone()
-            } else {
-                Dim::zero()
-            };
-            let gap_after = if end + 1 < spec.len() {
-                gaps[end].clone()
-            } else {
-                Dim::zero()
-            };
-            let span_start = &track_x[start] - &gap_before;
-            let span_end = &track_x[end] + &gap_after;
-            let group_width = &thick * &Dim::from_i64(count as i64)
-                + &double_rule_sep * &Dim::from_i64((count - 1) as i64);
-            let group_left = if start == 0 {
-                span_start.clone()
-            } else if end + 1 == spec.len() {
-                &span_end - &group_width
-            } else {
-                let span = &span_end - &span_start;
-                let spare = &span - &group_width;
-                &span_start + &(&spare / &Dim::from_i64(2))
-            };
-            for i in 0..count {
-                let rule_x = &group_left + &(&thick + &double_rule_sep) * &Dim::from_i64(i as i64);
+        let mut table = MathBox::vpack(packed.clone());
+        let mut overlays = Vec::new();
+        if !has_multicolumn {
+            // Draw each vertical rule once across the complete table,
+            // including row glue and horizontal rules. Per-cell rules
+            // leave broken borders.
+            for (_, rule_x) in &preamble_rules {
                 overlays.push(MathBox::hpack(vec![
-                    MathBox::kern(rule_x),
+                    MathBox::kern(rule_x.clone()),
                     MathBox::rule(thick.clone(), table.height.clone(), table.depth.clone()),
                 ]));
+            }
+        } else {
+            // A multicolumn interrupts preamble rules inside its span
+            // and may add its own border rules, so vertical rules are
+            // drawn per packed row segment.
+            let mut y_below = Dim::zero();
+            for (idx, child) in packed.iter().enumerate() {
+                // Baseline drop of this child from the table baseline.
+                let offset = if idx == 0 {
+                    y_below = child.depth.clone();
+                    Dim::zero()
+                } else {
+                    let offset = &y_below + &child.height;
+                    y_below = &y_below + &(&child.height + &child.depth);
+                    offset
+                };
+                let mut xs: Vec<Dim> = Vec::new();
+                match packed_row[idx] {
+                    None => {
+                        xs.extend(preamble_rules.iter().map(|(_, x)| x.clone()));
+                    }
+                    Some(r) => {
+                        // Spans in this row, as (first track, last track).
+                        let mut spans: Vec<(usize, usize, &CellInfo)> = Vec::new();
+                        let mut dj = 0;
+                        for info in &infos[r] {
+                            if info.multi_spec.is_some() && dj + info.span <= ndata {
+                                spans.push((data_track[dj], data_track[dj + info.span - 1], info));
+                            }
+                            dj += info.span;
+                        }
+                        for (track, x) in &preamble_rules {
+                            let internal = spans
+                                .iter()
+                                .any(|(first, last, _)| first < track && track < last);
+                            if !internal {
+                                xs.push(x.clone());
+                            }
+                        }
+                        for (first, last, info) in &spans {
+                            let mspec = info.multi_spec.as_ref().map_or(&[][..], |v| v);
+                            let leading = mspec.iter().take_while(|c| c.is_rule()).count();
+                            let trailing = mspec.iter().rev().take_while(|c| c.is_rule()).count();
+                            if leading > 0 && !preamble_rules.iter().any(|(t, _)| *t + 1 == *first)
+                            {
+                                let base = if *first == 0 {
+                                    Dim::zero()
+                                } else {
+                                    &(&track_x[*first] - &(&gaps[first - 1] / &Dim::from_i64(2)))
+                                        - &(&thick / &Dim::from_i64(2))
+                                };
+                                for i in 0..leading {
+                                    xs.push(
+                                        &base
+                                            + &(&thick + &double_rule_sep)
+                                                * &Dim::from_i64(i as i64),
+                                    );
+                                }
+                            }
+                            if trailing > 0 && !preamble_rules.iter().any(|(t, _)| *t == *last + 1)
+                            {
+                                let right_edge = &track_x[*last] + &col_w[*last];
+                                let base = if *last + 1 >= spec.len() {
+                                    &table_w - &thick
+                                } else {
+                                    &(&right_edge + &(&gaps[*last] / &Dim::from_i64(2)))
+                                        - &(&thick / &Dim::from_i64(2))
+                                };
+                                for i in 0..trailing {
+                                    xs.push(
+                                        &base
+                                            - &(&thick + &double_rule_sep)
+                                                * &Dim::from_i64(i as i64),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                for x in xs {
+                    let seg = MathBox::hpack(vec![
+                        MathBox::kern(x),
+                        MathBox::rule(thick.clone(), child.height.clone(), child.depth.clone()),
+                    ]);
+                    overlays.push(seg.with_shift(-offset.clone()));
+                }
             }
         }
         if !overlays.is_empty() {
@@ -2947,6 +3799,41 @@ impl Engine<'_> {
             class: Some(AtomKind::Inner),
             bx: table,
         })
+    }
+
+    /// `\hdashline`: arydshln's default 4pt dash / 4pt gap across the
+    /// table width, one rule thickness tall.
+    fn dashed_rule(&self, width: &Dim, half_thick: &Dim) -> MathBox {
+        let dash = self.tex_points_in_root_em(4);
+        let mut parts = Vec::new();
+        let mut x = Dim::zero();
+        while x.cmp(width) == Some(std::cmp::Ordering::Less) {
+            let remaining = width - &x;
+            let seg = if remaining.cmp(&dash) == Some(std::cmp::Ordering::Less) {
+                remaining
+            } else {
+                dash.clone()
+            };
+            parts.push(MathBox::rule(
+                seg.clone(),
+                half_thick.clone(),
+                half_thick.clone(),
+            ));
+            x = &x + &seg;
+            if x.cmp(width) == Some(std::cmp::Ordering::Less) {
+                let gap = {
+                    let remaining = width - &x;
+                    if remaining.cmp(&dash) == Some(std::cmp::Ordering::Less) {
+                        remaining
+                    } else {
+                        dash.clone()
+                    }
+                };
+                parts.push(MathBox::kern(gap.clone()));
+                x = &x + &gap;
+            }
+        }
+        MathBox::hpack(parts)
     }
 }
 
@@ -2969,10 +3856,145 @@ fn shifted_hpack(children: Vec<MathBox>) -> MathBox {
     }
 }
 
+/// Which alignment layout `finish_align` packs: rl pairs with or
+/// without per-row numbers, or eqnarray's rcl triple (numbered).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AlignKind {
+    Numbered,
+    Unnumbered,
+    Eqnarray,
+}
+
+impl AlignKind {
+    fn numbered(self) -> bool {
+        self != Self::Unnumbered
+    }
+}
+
 enum RowKind {
     Cells,
     Hline,
+    /// One boundary of `\cline` / `\hdashline` segments (array only).
+    Rules(Vec<RuleSeg>),
     Intertext(Box<MathBox>),
+}
+
+enum RuleSeg {
+    Cline(usize, usize),
+    Hdashline,
+}
+
+/// True when `node` holds a `\multicolumn` anywhere inside it. Only a
+/// multicolumn that is the whole array cell is honoured; a nested one
+/// is an error rather than a silently unspanned render.
+fn contains_multicolumn(node: &MathNode) -> bool {
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        match n {
+            MathNode::Multicolumn(_, _, _) => return true,
+            MathNode::Row(v) | MathNode::Substack(v) => stack.extend(v.iter()),
+            MathNode::Fraction(_, a, b)
+            | MathNode::Superscript(a, b)
+            | MathNode::Subscript(a, b)
+            | MathNode::CancelTo(a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            MathNode::SubSup(a, b, c) => {
+                stack.push(a);
+                stack.push(b);
+                stack.push(c);
+            }
+            MathNode::Radical(deg, body) => {
+                stack.push(body);
+                if let Some(deg) = deg {
+                    stack.push(deg);
+                }
+            }
+            MathNode::Delimited(_, body, _)
+            | MathNode::Accent(body, _)
+            | MathNode::Color(_, body)
+            | MathNode::TextColor(_, body)
+            | MathNode::ColorBox(_, body)
+            | MathNode::FColorBox(_, _, body)
+            | MathNode::Phantom(_, body)
+            | MathNode::Intertext(body)
+            | MathNode::Classed(_, body)
+            | MathNode::Adjust(_, body)
+            | MathNode::Tag { body, .. } => stack.push(body),
+            MathNode::Above(_, a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+                stack.push(body);
+                if let Some(x) = sup {
+                    stack.push(x);
+                }
+                if let Some(x) = sub {
+                    stack.push(x);
+                }
+            }
+            MathNode::OpLimits { base, sub, sup, .. } => {
+                stack.push(base);
+                if let Some(x) = sub {
+                    stack.push(x);
+                }
+                if let Some(x) = sup {
+                    stack.push(x);
+                }
+            }
+            MathNode::Matrix(_, _, rows) => {
+                for row in rows {
+                    match row {
+                        EnvRow::Cells { cells, .. } => stack.extend(cells.iter()),
+                        EnvRow::Intertext(body) => stack.push(body),
+                        EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
+                    }
+                }
+            }
+            MathNode::Sum(lo, hi)
+            | MathNode::Product(lo, hi)
+            | MathNode::Integral(_, lo, hi)
+            | MathNode::CdArrow(_, lo, hi) => {
+                if let Some(hi) = hi {
+                    stack.push(hi);
+                }
+                if let Some(lo) = lo {
+                    stack.push(lo);
+                }
+            }
+            MathNode::Limit(lo) => {
+                if let Some(lo) = lo {
+                    stack.push(lo);
+                }
+            }
+            MathNode::OverUnder(base, over, under) => {
+                stack.push(base);
+                if let Some(over) = over {
+                    stack.push(over);
+                }
+                if let Some(under) = under {
+                    stack.push(under);
+                }
+            }
+            MathNode::Atom(_, _)
+            | MathNode::SizedDelim(_, _, _)
+            | MathNode::Text(_, _)
+            | MathNode::Space(_)
+            | MathNode::Operator(_, _)
+            | MathNode::Symbol(_)
+            | MathNode::Strut(_, _)
+            | MathNode::Ref(_)
+            | MathNode::EqRef(_)
+            | MathNode::Label(_)
+            | MathNode::NoNumber
+            | MathNode::Hline
+            | MathNode::Cline(_, _)
+            | MathNode::Hdashline => {}
+        }
+    }
+    false
 }
 
 fn data_cells(rows: &[EnvRow]) -> Result<Vec<Vec<MathNode>>, Error> {
@@ -2980,9 +4002,9 @@ fn data_cells(rows: &[EnvRow]) -> Result<Vec<Vec<MathNode>>, Error> {
     for r in rows {
         match r {
             EnvRow::Cells { cells, .. } => out.push(cells.clone()),
-            EnvRow::Hline => {
+            EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                 return Err(Error::Unsupported {
-                    what: "hline in this environment".into(),
+                    what: "rule row in this environment".into(),
                 });
             }
             EnvRow::Intertext(_) => {
@@ -3050,6 +4072,49 @@ fn align_in(inner: MathBox, width: &Dim, align: ColSpec) -> MathBox {
     }
 }
 
+/// Multiply every dimension in a box tree by `ratio`, glyph scales
+/// included, so a size switch draws smaller rather than only claiming to.
+fn scale_box(root: &mut MathBox, ratio: &Dim) {
+    let mut stack = vec![root];
+    while let Some(bx) = stack.pop() {
+        bx.width = &bx.width * ratio;
+        bx.height = &bx.height * ratio;
+        bx.depth = &bx.depth * ratio;
+        bx.italic = &bx.italic * ratio;
+        bx.shift = &bx.shift * ratio;
+        match &mut bx.content {
+            BoxContent::Empty | BoxContent::Rule => {}
+            BoxContent::Glyph { scale, .. } => *scale = &*scale * ratio,
+            BoxContent::Kern(w) => *w = &*w * ratio,
+            BoxContent::HList(v) | BoxContent::VList(v) | BoxContent::Overlap(v) => {
+                stack.extend(v.iter_mut());
+            }
+            BoxContent::Color(_, inner) | BoxContent::BackColor(_, inner) => {
+                stack.push(inner);
+            }
+            BoxContent::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                thickness,
+            } => {
+                *x1 = &*x1 * ratio;
+                *y1 = &*y1 * ratio;
+                *x2 = &*x2 * ratio;
+                *y2 = &*y2 * ratio;
+                *thickness = &*thickness * ratio;
+            }
+            BoxContent::Frame {
+                thickness, inner, ..
+            } => {
+                *thickness = &*thickness * ratio;
+                stack.push(inner);
+            }
+        }
+    }
+}
+
 fn color_wrap(c: Color, inner: MathBox) -> MathBox {
     MathBox {
         width: inner.width.clone(),
@@ -3088,7 +4153,10 @@ fn frame_wrap(thickness: Dim, stroke: Option<Color>, inner: MathBox) -> MathBox 
 }
 
 fn pad_box(inner: MathBox, pad: &Dim) -> MathBox {
-    let w = &inner.width + pad + pad;
+    // The framed math list's trailing italic correction counts in the
+    // frame width, as in TeX's \fbox{$x$} (xelatex/STIX: \boxed{x} is
+    // 1.2490em wide; without the correction it measured 1.239em).
+    let w = &(&inner.width + &inner.italic) + pad + pad;
     let h = &inner.height + pad;
     let d = &inner.depth + pad;
     MathBox {
@@ -3239,6 +4307,15 @@ fn is_tex_accent(kind: AccentKind) -> bool {
             | AccentKind::Underleftrightarrow
             | AccentKind::Overbrace
             | AccentKind::Underbrace
+            | AccentKind::Overgroup
+            | AccentKind::Undergroup
+            | AccentKind::Utilde
+            | AccentKind::OverRightArrow
+            | AccentKind::Overparen
+            | AccentKind::Underparen
+            | AccentKind::Overbracket
+            | AccentKind::Underbracket
+            | AccentKind::Circled
     )
 }
 
@@ -3280,6 +4357,13 @@ fn is_stretchy_accent(kind: AccentKind) -> bool {
             | AccentKind::Underleftrightarrow
             | AccentKind::Overbrace
             | AccentKind::Underbrace
+            | AccentKind::Overgroup
+            | AccentKind::Undergroup
+            | AccentKind::OverRightArrow
+            | AccentKind::Overparen
+            | AccentKind::Underparen
+            | AccentKind::Overbracket
+            | AccentKind::Underbracket
     )
 }
 
@@ -3302,6 +4386,8 @@ fn is_diacritic_accent(kind: AccentKind) -> bool {
             | AccentKind::Ring
             // \vec is drawn with the combining arrow, a diacritic
             | AccentKind::Vec
+            | AccentKind::Utilde
+            | AccentKind::OverRightArrow
     )
 }
 
@@ -3312,6 +4398,10 @@ fn is_under_accent(kind: AccentKind) -> bool {
             | AccentKind::Underrightarrow
             | AccentKind::Underleftrightarrow
             | AccentKind::Underbrace
+            | AccentKind::Undergroup
+            | AccentKind::Utilde
+            | AccentKind::Underparen
+            | AccentKind::Underbracket
     )
 }
 
@@ -3337,6 +4427,13 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
         AccentKind::Overleftrightarrow | AccentKind::Underleftrightarrow => &['↔', '\u{27F7}'],
         AccentKind::Overbrace => &['⏞'],
         AccentKind::Underbrace => &['⏟'],
+        AccentKind::Overgroup | AccentKind::Overparen => &['⏜'],
+        AccentKind::Undergroup | AccentKind::Underparen => &['⏝'],
+        AccentKind::Utilde => &['\u{0330}'],
+        AccentKind::OverRightArrow => &['\u{20D7}'],
+        AccentKind::Overbracket => &['⎴'],
+        AccentKind::Underbracket => &['⎵'],
+        AccentKind::Circled => &['\u{20DD}'],
         AccentKind::Not
         | AccentKind::Overline
         | AccentKind::Underline
@@ -3347,11 +4444,29 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
     }
 }
 
-fn frac_math_style(kind: FracStyle, ambient: MathStyle) -> MathStyle {
+fn frac_math_style(kind: &FracStyle, ambient: MathStyle) -> MathStyle {
     match kind {
-        FracStyle::Frac => ambient,
-        FracStyle::Dfrac | FracStyle::Cfrac => MathStyle::Display,
-        FracStyle::Tfrac => MathStyle::Text,
+        FracStyle::Frac | FracStyle::Binom | FracStyle::Atop => ambient,
+        FracStyle::Dfrac | FracStyle::Cfrac | FracStyle::Dbinom => MathStyle::Display,
+        FracStyle::Tfrac | FracStyle::Tbinom => MathStyle::Text,
+        FracStyle::Genfrac { style, .. } => match style {
+            None => ambient,
+            Some(0) => MathStyle::Display,
+            Some(1) => MathStyle::Text,
+            Some(2) => MathStyle::Script,
+            Some(_) => MathStyle::ScriptScript,
+        },
+    }
+}
+
+/// Rule thickness a fraction kind carries: `None` default, `Some(0)` none.
+fn frac_thickness(kind: &FracStyle) -> Option<Dim> {
+    match kind {
+        FracStyle::Binom | FracStyle::Dbinom | FracStyle::Tbinom | FracStyle::Atop => {
+            Some(Dim::zero())
+        }
+        FracStyle::Genfrac { thickness, .. } => thickness.clone(),
+        _ => None,
     }
 }
 
@@ -3368,7 +4483,7 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Limit(_) => return Some(AtomKind::Op),
             // a fraction is ordinary, as latex's braced \frac is, and so is
             // one with delimiters of its own, as \binom and \genfrac are
-            MathNode::Fraction(_, _, _) => return Some(AtomKind::Ord),
+            MathNode::Fraction(_, _, _) | MathNode::Above(_, _, _) => return Some(AtomKind::Ord),
             MathNode::Delimited(_, body, _) if matches!(**body, MathNode::Fraction(..)) => {
                 return Some(AtomKind::Ord)
             }
@@ -3389,15 +4504,27 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::TextColor(_, b)
             | MathNode::ColorBox(_, b)
             | MathNode::FColorBox(_, _, b)
+            | MathNode::Adjust(_, b)
+            | MathNode::Prescript { body: b, .. }
+            | MathNode::Sideset { body: b, .. }
             | MathNode::Phantom(_, b) => n = b,
-            MathNode::Text(_, _) | MathNode::Ref(_) => return Some(AtomKind::Ord),
+            MathNode::Classed(kind, _) => return Some(*kind),
+            MathNode::OpLimits { .. } => return Some(AtomKind::Op),
+            MathNode::Text(_, _) | MathNode::Ref(_) | MathNode::EqRef(_) => {
+                return Some(AtomKind::Ord)
+            }
             MathNode::Row(v) if v.len() == 1 => n = &v[0],
             MathNode::Row(_) => return Some(AtomKind::Ord),
             MathNode::Space(_)
             | MathNode::Strut(_, _)
             | MathNode::Label(_)
             | MathNode::NoNumber
-            | MathNode::Hline => return None,
+            | MathNode::Hline
+            | MathNode::Cline(_, _)
+            | MathNode::Hdashline => return None,
+            MathNode::Multicolumn(_, _, _) | MathNode::CdArrow(_, _, _) => {
+                return Some(AtomKind::Inner)
+            }
         }
     }
 }
@@ -3472,8 +4599,15 @@ fn symbol_class(name: &str) -> AtomKind {
 
 fn named_delim(n: &str) -> Result<char, Error> {
     let c = match n {
-        "{" => '{',
-        "}" => '}',
+        "{" | "lbrace" => '{',
+        "}" | "rbrace" => '}',
+        "lparen" => '(',
+        "rparen" => ')',
+        "lbrack" => '[',
+        "rbrack" => ']',
+        "arrowvert" => '|',
+        "Arrowvert" => '‖',
+        "bracevert" => '⎪',
         "|" | "Vert" | "lVert" | "rVert" => '‖',
         "vert" | "lvert" | "rvert" => '|',
         "langle" => '⟨',
@@ -3500,11 +4634,11 @@ fn named_delim(n: &str) -> Result<char, Error> {
 
 fn matrix_delims(s: MatrixStyle) -> (Option<char>, Option<char>) {
     match s {
-        MatrixStyle::Pmatrix => (Some('('), Some(')')),
-        MatrixStyle::Bmatrix => (Some('['), Some(']')),
-        MatrixStyle::Vmatrix => (Some('|'), Some('|')),
-        MatrixStyle::VVmatrix => (Some('‖'), Some('‖')),
-        MatrixStyle::BBmatrix => (Some('{'), Some('}')),
+        MatrixStyle::Pmatrix | MatrixStyle::PmatrixStar => (Some('('), Some(')')),
+        MatrixStyle::Bmatrix | MatrixStyle::BmatrixStar => (Some('['), Some(']')),
+        MatrixStyle::Vmatrix | MatrixStyle::VmatrixStar => (Some('|'), Some('|')),
+        MatrixStyle::VVmatrix | MatrixStyle::VVmatrixStar => (Some('‖'), Some('‖')),
+        MatrixStyle::BBmatrix | MatrixStyle::BBmatrixStar => (Some('{'), Some('}')),
         MatrixStyle::Cases => (Some('{'), None),
         _ => (None, None),
     }

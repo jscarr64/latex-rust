@@ -122,7 +122,17 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, ParseError> {
             '\\' => {
                 let token = command(&mut chars)?;
                 let text = matches!(&token, Token::Command(name)
-                    if name == "text" || name == "mbox" || name == "intertext");
+                if matches!(
+                    name.as_str(),
+                    "text"
+                        | "mbox"
+                        | "intertext"
+                        | "textnormal"
+                        | "textup"
+                        | "textsl"
+                        | "textsc"
+                        | "emph"
+                ));
                 out.push(token);
                 if text && chars.peek() == Some(&'{') {
                     chars.next();

@@ -200,7 +200,7 @@ expect = "missing glyph"
 name = "sym_count"
 kind = "symbol"
 op = "count"
-expect = "476"
+expect = "515"
 
 [[gold]]
 name = "sym_alpha"

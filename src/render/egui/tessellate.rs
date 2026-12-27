@@ -12,6 +12,7 @@ use skrifa::outline::OutlinePen;
 use crate::dim::Dim;
 use crate::error::{Error, FontError};
 use crate::font::MathFont;
+use crate::layout::GlyphFace;
 
 /// Sub-font-unit scale for integer flatten / earcut.
 const SCALE: i64 = 64;
@@ -26,21 +27,25 @@ pub(super) struct GlyphTris {
     pub indices: Vec<u32>,
 }
 
-fn glyph_cache() -> &'static Mutex<HashMap<u16, GlyphTris>> {
-    static CACHE: OnceLock<Mutex<HashMap<u16, GlyphTris>>> = OnceLock::new();
+fn glyph_cache() -> &'static Mutex<HashMap<(GlyphFace, u16), GlyphTris>> {
+    static CACHE: OnceLock<Mutex<HashMap<(GlyphFace, u16), GlyphTris>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Tessellate `glyph_id`, reusing a process-wide triangle cache on later calls.
-pub(super) fn tessellate(font: &MathFont, glyph_id: u16) -> Result<GlyphTris, Error> {
+pub(super) fn tessellate(
+    font: &MathFont,
+    face: GlyphFace,
+    glyph_id: u16,
+) -> Result<GlyphTris, Error> {
     if let Ok(guard) = glyph_cache().lock() {
-        if let Some(t) = guard.get(&glyph_id) {
+        if let Some(t) = guard.get(&(face, glyph_id)) {
             return Ok(t.clone());
         }
     }
     let tris = tessellate_uncached(font, glyph_id)?;
     if let Ok(mut guard) = glyph_cache().lock() {
-        guard.insert(glyph_id, tris.clone());
+        guard.insert((face, glyph_id), tris.clone());
     }
     Ok(tris)
 }
