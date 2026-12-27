@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [4.0.2] — 2026-12-27
 
 - Fixed quadratic macro expansion: the scanner copied the unconsumed
   input tail for every chunk, so parse time grew with the square of the
