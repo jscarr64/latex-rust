@@ -14,9 +14,9 @@ use crate::color::Color;
 use crate::dim::Dim;
 use crate::error::ParseError;
 use crate::parser::ast::{
-    operator_limits, AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, Delimiter, EnvRow,
-    EqNumber, FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind,
-    TextStyle,
+    operator_limits, AccentKind, AdjustKind, AtomKind, CdArrowKind, ColSpec, DelimSize, Delimiter,
+    EnvRow, EqNumber, FracStyle, IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind,
+    SpaceKind, TextStyle,
 };
 use crate::parser::token::Token;
 
@@ -140,6 +140,18 @@ enum Paint {
     Text,
     Box,
     Fbox,
+}
+
+/// Dirac notation (`\bra`, `\ket`, `\braket`, and the `\Big`-sized
+/// capital forms), as in the braket package / KaTeX.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BraketKind {
+    Bra,
+    Ket,
+    Braket,
+    BigBra,
+    BigKet,
+    BigBraket,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -307,6 +319,10 @@ enum Cmd {
     Multicolumn {
         span: usize,
         spec: Vec<ColSpec>,
+        phase: One,
+    },
+    Braket {
+        kind: BraketKind,
         phase: One,
     },
 }
@@ -1222,6 +1238,10 @@ fn step_cmd(
                 Box::new(body),
             ))),
         },
+        Cmd::Braket { kind, phase } => match one_call(phase, ready, true, Kind::arg)? {
+            OneOut::Step(step) => Ok(step),
+            OneOut::Node(body) => Ok(Step::Done(braket_node(*kind, body))),
+        },
         Cmd::Substack(st) => step_substack(parser, st, ready),
         Cmd::Begin(st) => step_begin(parser, st, ready),
     }
@@ -1944,6 +1964,20 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
                 ])),
             )))
         }
+        "bra" | "ket" | "braket" | "Bra" | "Ket" | "Braket" => {
+            let kind = match name {
+                "bra" => BraketKind::Bra,
+                "ket" => BraketKind::Ket,
+                "braket" => BraketKind::Braket,
+                "Bra" => BraketKind::BigBra,
+                "Ket" => BraketKind::BigKet,
+                _ => BraketKind::BigBraket,
+            };
+            Ok(Classified::Cmd(Cmd::Braket {
+                kind,
+                phase: One::Need,
+            }))
+        }
         "text" | "mbox" => Ok(Classified::Node(parser.parse_text(TextStyle::Text)?)),
         "operatorname" | "operatornamewithlimits" => {
             let star = name == "operatornamewithlimits"
@@ -2270,6 +2304,47 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
                 return Err(ParseError::Unsupported(format!("accent {name}")));
             }
             Ok(Classified::Node(parser.parse_symbol_or_unknown(name)?))
+        }
+    }
+}
+
+/// Desugar Dirac notation to delimiters. The lowercase forms size to
+/// their content (`\left\langle … \right|`); the capital forms are the
+/// braket package's fixed `\Bigl … \Bigr`. A lone fraction body is
+/// wrapped in a one-item row so it keeps `\left..\right` sizing instead
+/// of `\binom` delimiter rules. A `|` inside `\braket{…|…}` is an
+/// ordinary atom and does not stretch.
+fn braket_node(kind: BraketKind, body: MathNode) -> MathNode {
+    let langle = || Delimiter::Named("langle".into());
+    let rangle = || Delimiter::Named("rangle".into());
+    let bar = || Delimiter::Char('|');
+    let big = matches!(
+        kind,
+        BraketKind::BigBra | BraketKind::BigKet | BraketKind::BigBraket
+    );
+    let body = if !big && matches!(body, MathNode::Fraction(..)) {
+        MathNode::Row(vec![body])
+    } else {
+        body
+    };
+    match kind {
+        BraketKind::Bra => MathNode::Delimited(langle(), Box::new(body), bar()),
+        BraketKind::Ket => MathNode::Delimited(bar(), Box::new(body), rangle()),
+        BraketKind::Braket => MathNode::Delimited(langle(), Box::new(body), rangle()),
+        BraketKind::BigBra | BraketKind::BigKet | BraketKind::BigBraket => {
+            let (open, close) = match kind {
+                BraketKind::BigBra => (langle(), bar()),
+                BraketKind::BigKet => (bar(), rangle()),
+                _ => (langle(), rangle()),
+            };
+            MathNode::Classed(
+                AtomKind::Inner,
+                Box::new(MathNode::Row(vec![
+                    MathNode::SizedDelim(open, DelimSize::Big2, AtomKind::Open),
+                    body,
+                    MathNode::SizedDelim(close, DelimSize::Big2, AtomKind::Close),
+                ])),
+            )
         }
     }
 }
