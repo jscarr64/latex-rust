@@ -191,12 +191,15 @@ enum Cmd {
         phase: Seq,
     },
     Binom {
+        style: FracStyle,
         num: Option<Box<MathNode>>,
         phase: Seq,
     },
     Genfrac {
         left: String,
         right: String,
+        thickness: Option<Dim>,
+        style: Option<u8>,
         num: Option<Box<MathNode>>,
         phase: Seq,
     },
@@ -930,13 +933,13 @@ fn step_cmd(
                     return Err(ParseError::Malformed("empty fraction".into()));
                 }
                 Ok(Step::Done(MathNode::Fraction(
-                    *style,
+                    style.clone(),
                     Box::new(n),
                     Box::new(d),
                 )))
             }
         },
-        Cmd::Binom { num, phase } => match pair(num, phase, ready)? {
+        Cmd::Binom { style, num, phase } => match pair(num, phase, ready)? {
             Pair::Step(step) => Ok(step),
             Pair::Both(n, k) => {
                 if is_empty_node(&n) && is_empty_node(&k) {
@@ -944,11 +947,7 @@ fn step_cmd(
                 }
                 Ok(Step::Done(MathNode::Delimited(
                     Delimiter::Char('('),
-                    Box::new(MathNode::Fraction(
-                        FracStyle::Frac,
-                        Box::new(n),
-                        Box::new(k),
-                    )),
+                    Box::new(MathNode::Fraction(style.clone(), Box::new(n), Box::new(k))),
                     Delimiter::Char(')'),
                 )))
             }
@@ -956,12 +955,21 @@ fn step_cmd(
         Cmd::Genfrac {
             left,
             right,
+            thickness,
+            style,
             num,
             phase,
         } => match pair(num, phase, ready)? {
             Pair::Step(step) => Ok(step),
             Pair::Both(n, d) => {
-                let frac = MathNode::Fraction(FracStyle::Frac, Box::new(n), Box::new(d));
+                let frac = MathNode::Fraction(
+                    FracStyle::Genfrac {
+                        thickness: thickness.clone(),
+                        style: *style,
+                    },
+                    Box::new(n),
+                    Box::new(d),
+                );
                 if left.is_empty() && right.is_empty() {
                     return Ok(Step::Done(frac));
                 }
@@ -1347,17 +1355,49 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         }
         "\\" | "cr" => Err(ParseError::RowBreakOutside),
         "binom" | "dbinom" | "tbinom" => Ok(Classified::Cmd(Cmd::Binom {
+            style: match name {
+                "dbinom" => FracStyle::Dbinom,
+                "tbinom" => FracStyle::Tbinom,
+                _ => FracStyle::Binom,
+            },
             num: None,
             phase: Seq::First,
         })),
         "genfrac" => {
             let left = parser.collect_group_text()?;
             let right = parser.collect_group_text()?;
-            let _thickness = parser.collect_group_text()?;
-            let _style = parser.collect_group_text()?;
+            delim_from_text(&left)?;
+            delim_from_text(&right)?;
+            let thickness_text = parser.collect_group_text()?;
+            let thickness = if thickness_text.trim().is_empty() {
+                None
+            } else {
+                let d = parse_tex_dim(&thickness_text)?;
+                if d.cmp(&Dim::zero()) == Some(core::cmp::Ordering::Less) {
+                    return Err(ParseError::Malformed(
+                        "genfrac thickness must not be negative".into(),
+                    ));
+                }
+                Some(d)
+            };
+            let style_text = parser.collect_group_text()?;
+            let style = match style_text.trim() {
+                "" => None,
+                "0" => Some(0),
+                "1" => Some(1),
+                "2" => Some(2),
+                "3" => Some(3),
+                other => {
+                    return Err(ParseError::Malformed(format!(
+                        "genfrac style must be 0, 1, 2, 3 or empty, found `{other}`"
+                    )))
+                }
+            };
             Ok(Classified::Cmd(Cmd::Genfrac {
                 left,
                 right,
+                thickness,
+                style,
                 num: None,
                 phase: Seq::First,
             }))

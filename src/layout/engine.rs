@@ -344,9 +344,7 @@ impl Engine<'_> {
                 })
             }
             MathNode::Row(items) => self.row(items, style),
-            MathNode::Fraction(kind, num, den) => {
-                self.fraction(num, den, frac_math_style(*kind, style))
-            }
+            MathNode::Fraction(kind, _, _) => self.fraction(kind, frac_math_style(kind, style)),
             MathNode::Radical(deg, rad) => self.radical(deg.as_deref(), rad, style),
             MathNode::Superscript(base, exp) => self.scripts(base, None, Some(exp), style),
             MathNode::Subscript(base, sub) => self.scripts(base, Some(sub), None, style),
@@ -724,8 +722,8 @@ impl Engine<'_> {
         })
     }
 
-    fn fraction(&self, _num: &MathNode, _den: &MathNode, style: MathStyle) -> Result<Item, Error> {
-        let stacked = self.stack_fraction(style)?;
+    fn fraction(&self, kind: &FracStyle, style: MathStyle) -> Result<Item, Error> {
+        let stacked = self.stack_fraction(style, frac_thickness(kind))?;
         // TeX sets a fraction between two null delimiters,
         // \nulldelimiterspace (1.2pt) on each side
         let null = self.null_delimiter_space();
@@ -754,13 +752,27 @@ impl Engine<'_> {
 
     /// numerator over denominator with the rule between them, without the
     /// delimiters on either side
-    fn stack_fraction(&self, style: MathStyle) -> Result<MathBox, Error> {
+    /// `thickness: None` is the default rule; `Some(0)` is no rule
+    /// (`\binom`, `\genfrac{..}{..}{0pt}`); `Some(d)` is a rule `d` em
+    /// thick, absolute at the root em, as TeX reads the dimen.
+    fn stack_fraction(&self, style: MathStyle, thickness: Option<Dim>) -> Result<MathBox, Error> {
         let num_b = self.take_box()?;
         let den_b = self.take_box()?;
         let s = self.params.scale(style);
         let axis = &self.params.axis_height * &s;
-        let thick = &self.params.fraction_rule_thickness * &s;
-        let half = &thick / &Dim::from_i64(2);
+        let thick = match thickness {
+            None => &self.params.fraction_rule_thickness * &s,
+            Some(d) => d,
+        };
+        // No rule still clears as if the default rule were there: TeX's
+        // atop clearance is a multiple of the default thickness, so the
+        // stack geometry does not collapse when the bar is omitted.
+        let clear_thick = if thick.is_zero() {
+            &self.params.fraction_rule_thickness * &s
+        } else {
+            thick.clone()
+        };
+        let half = &clear_thick / &Dim::from_i64(2);
         let (shift_up0, shift_dn0, gap_num, gap_den) = if style.is_display() {
             (
                 &self.params.fraction_numerator_display_style_shift_up * &s,
@@ -791,11 +803,15 @@ impl Engine<'_> {
             depth: &den_shift + &den_d,
             italic: Dim::zero(),
             shift: Dim::zero(),
-            content: BoxContent::Overlap(vec![
-                num_c.with_shift(num_shift),
-                bar,
-                den_c.with_shift(-den_shift),
-            ]),
+            content: BoxContent::Overlap(if thick.is_zero() {
+                vec![num_c.with_shift(num_shift), den_c.with_shift(-den_shift)]
+            } else {
+                vec![
+                    num_c.with_shift(num_shift),
+                    bar,
+                    den_c.with_shift(-den_shift),
+                ]
+            }),
         })
     }
 
@@ -1067,21 +1083,39 @@ impl Engine<'_> {
         // take the place of its null ones, and a side left empty is a null
         // delimiter, as in TeX's \genfrac{}{)}
         let own = match body {
-            MathNode::Fraction(kind, _, _) => Some(frac_math_style(*kind, style)),
+            MathNode::Fraction(kind, _, _) => Some((kind, frac_math_style(kind, style))),
             _ => None,
         };
         let body_b = match own {
-            Some(frac_style) => self.stack_fraction(frac_style)?,
+            Some((kind, frac_style)) => self.stack_fraction(frac_style, frac_thickness(kind))?,
             None => self.take_box()?,
         };
-        let s = self.params.scale(style);
+        // A generalized fraction's delimiters are sized by TeX's
+        // \delim1 (display) / \delim2 (otherwise), sigma20/sigma21,
+        // regardless of content; \left..\right sizes to content.
+        let delim_style = own.map_or(style, |(_, frac_style)| frac_style);
+        let s = self.params.scale(delim_style);
         let axis = &self.params.axis_height * &s;
-        let needed = self.delimiter_target(&body_b.height, &body_b.depth, &axis);
+        let needed = match own {
+            Some((_, frac_style)) => {
+                let sigma = if frac_style.is_display() {
+                    Dim::ratio(239, 100)
+                } else {
+                    match frac_style.script_level() {
+                        0 => Dim::ratio(101, 100),
+                        1 => Dim::ratio(1157, 1000),
+                        _ => Dim::ratio(142, 100),
+                    }
+                };
+                &sigma * &s
+            }
+            None => self.delimiter_target(&body_b.height, &body_b.depth, &axis),
+        };
         let side = |d: &Delimiter| -> Result<MathBox, Error> {
             if own.is_some() && matches!(d, Delimiter::Empty) {
                 return Ok(MathBox::kern(self.null_delimiter_space()));
             }
-            Ok(self.center_delimiter(self.delim_box(d, &needed, style)?, &axis))
+            Ok(self.center_delimiter(self.delim_box(d, &needed, delim_style)?, &axis))
         };
         let left = side(open)?;
         let right = side(close)?;
@@ -3347,11 +3381,27 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
     }
 }
 
-fn frac_math_style(kind: FracStyle, ambient: MathStyle) -> MathStyle {
+fn frac_math_style(kind: &FracStyle, ambient: MathStyle) -> MathStyle {
     match kind {
-        FracStyle::Frac => ambient,
-        FracStyle::Dfrac | FracStyle::Cfrac => MathStyle::Display,
-        FracStyle::Tfrac => MathStyle::Text,
+        FracStyle::Frac | FracStyle::Binom => ambient,
+        FracStyle::Dfrac | FracStyle::Cfrac | FracStyle::Dbinom => MathStyle::Display,
+        FracStyle::Tfrac | FracStyle::Tbinom => MathStyle::Text,
+        FracStyle::Genfrac { style, .. } => match style {
+            None => ambient,
+            Some(0) => MathStyle::Display,
+            Some(1) => MathStyle::Text,
+            Some(2) => MathStyle::Script,
+            Some(_) => MathStyle::ScriptScript,
+        },
+    }
+}
+
+/// Rule thickness a fraction kind carries: `None` default, `Some(0)` none.
+fn frac_thickness(kind: &FracStyle) -> Option<Dim> {
+    match kind {
+        FracStyle::Binom | FracStyle::Dbinom | FracStyle::Tbinom => Some(Dim::zero()),
+        FracStyle::Genfrac { thickness, .. } => thickness.clone(),
+        _ => None,
     }
 }
 

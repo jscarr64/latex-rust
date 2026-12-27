@@ -1192,7 +1192,7 @@ fn apply_text_style(node: MathNode, style: TextStyle) -> MathNode {
             }
             Shape::Frac => {
                 let (style, kids) = if let MathNode::Fraction(style, num, den) = &mut *node {
-                    (*style, vec![take_box(num), take_box(den)])
+                    (style.clone(), vec![take_box(num), take_box(den)])
                 } else {
                     (FracStyle::Frac, Vec::new())
                 };

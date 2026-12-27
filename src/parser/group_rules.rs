@@ -15,11 +15,29 @@ pub(crate) fn apply(tokens: Vec<Token>) -> Vec<Token> {
 }
 
 /// `{ (}`, `{ )}`, `{ ( }`, `{ ) }`, `{[}` and `{]}` become the bare delimiter.
+///
+/// The first two groups after `\genfrac` are its delimiter arguments, read
+/// as group text: `\genfrac{[}{]}{0pt}{}{n}{k}` keeps its braces, or the
+/// reader would see a bare `[` where it expects `{`.
 fn unwrap_delimiters(mut tokens: Vec<Token>) -> Vec<Token> {
     use Token::{BeginGroup as B, Char, EndGroup as E, Space as S};
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
+    // delimiter-argument groups still owed to a `\genfrac` just seen
+    let mut genfrac_args = 0usize;
     while i < tokens.len() {
+        match tokens.get(i) {
+            Some(Token::Command(name)) if name == "genfrac" => genfrac_args = 2,
+            Some(B) if genfrac_args > 0 => {
+                genfrac_args -= 1;
+                out.push(B);
+                i += 1;
+                continue;
+            }
+            Some(S) => {}
+            _ if genfrac_args == 2 => genfrac_args = 0,
+            _ => {}
+        }
         let found = match tokens.get(i..) {
             Some([B, S, Char(c @ ('(' | ')')), E, ..]) => Some((*c, 4)),
             Some([B, S, Char(c @ ('(' | ')')), S, E, ..]) => Some((*c, 5)),
@@ -402,6 +420,14 @@ mod tests {
         rule(r"{ (}a{ )}", r"(a)");
         rule(r"{ ( }a{ ) }", r"(a)");
         rule(r"{[}a{]}", r"[a]");
+        rule(
+            r"\genfrac{[}{]}{0pt}{}{n}{k}",
+            r"\genfrac{[}{]}{0pt}{}{n}{k}",
+        );
+        rule(
+            r"\genfrac{ (}{ )}{0pt}{}{n}{k}",
+            r"\genfrac{ (}{ )}{0pt}{}{n}{k}",
+        );
         rule(r"{(}", r"{(}");
         rule(r"\{ )}", r"\{ )}");
         // a text body is opaque

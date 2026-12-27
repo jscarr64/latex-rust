@@ -619,7 +619,7 @@ impl DelimSize {
 /// `\frac` and `{a \over b}` are [`FracStyle::Frac`]. `\dfrac`, `\tfrac`, and
 /// `\cfrac` keep their own style, which layout uses and which [`MathNode::gold`]
 /// and [`MathNode::to_latex`] print back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FracStyle {
     /// `\frac` and infix `\over`.
@@ -630,16 +630,58 @@ pub enum FracStyle {
     Tfrac,
     /// `\cfrac`. Layout uses display style.
     Cfrac,
+    /// `\binom` and infix `\choose`: no rule, ambient style. The fraction
+    /// sits directly inside a [`MathNode::Delimited`] with `(` and `)`.
+    Binom,
+    /// `\dbinom`: no rule, display style.
+    Dbinom,
+    /// `\tbinom`: no rule, text style.
+    Tbinom,
+    /// `\genfrac{ldelim}{rdelim}{thickness}{style}{num}{den}`. The fraction
+    /// sits directly inside a [`MathNode::Delimited`], or stands alone when
+    /// both delimiters are empty. `thickness: None` is the default rule
+    /// thickness; `Some(0)` is no rule. `style: None` is the ambient style;
+    /// `Some(0..=3)` is display / text / script / scriptscript.
+    Genfrac {
+        /// Rule thickness in em, or `None` for the default.
+        thickness: Option<Dim>,
+        /// Forced style 0..=3, or `None` for ambient.
+        style: Option<u8>,
+    },
 }
 
 impl FracStyle {
-    pub(crate) fn gold(self) -> &'static str {
+    pub(crate) fn gold(&self) -> String {
         match self {
-            Self::Frac => "frac",
-            Self::Dfrac => "dfrac",
-            Self::Tfrac => "tfrac",
-            Self::Cfrac => "cfrac",
+            Self::Frac => "frac".into(),
+            Self::Dfrac => "dfrac".into(),
+            Self::Tfrac => "tfrac".into(),
+            Self::Cfrac => "cfrac".into(),
+            Self::Binom => "binom".into(),
+            Self::Dbinom => "dbinom".into(),
+            Self::Tbinom => "tbinom".into(),
+            Self::Genfrac { thickness, style } => {
+                let t = match thickness {
+                    None => "_".to_string(),
+                    Some(d) => d.to_tex_string(),
+                };
+                let st = match style {
+                    None => "_".to_string(),
+                    Some(n) => n.to_string(),
+                };
+                format!("genfrac:{t}:{st}")
+            }
         }
+    }
+
+    /// True for the generalized fractions that carry their own delimiters
+    /// (`\binom`, `\dbinom`, `\tbinom`, `\genfrac`).
+    #[must_use]
+    pub fn has_own_delimiters(&self) -> bool {
+        matches!(
+            self,
+            Self::Binom | Self::Dbinom | Self::Tbinom | Self::Genfrac { .. }
+        )
     }
 }
 
@@ -975,7 +1017,9 @@ fn schedule_clone<'a>(
             done.push(MathNode::Strut(height.clone(), depth.clone()));
         }
         MathNode::Fraction(style, a, b) => {
-            tasks.push(CloneTask::Finish(Finish::Pair(PairKind::Fraction(*style))));
+            tasks.push(CloneTask::Finish(Finish::Pair(PairKind::Fraction(
+                style.clone(),
+            ))));
             tasks.push(CloneTask::Node(b));
             tasks.push(CloneTask::Node(a));
         }
@@ -1831,14 +1875,39 @@ fn dim_gold(d: &Dim) -> String {
     d.to_dec_string()
 }
 
+fn write_genfrac_args(out: &mut LatexBuf<'_>, thickness: &Option<Dim>, style: Option<u8>) {
+    out.push('{');
+    if let Some(d) = thickness {
+        if d.is_zero() {
+            out.push_str("0pt");
+        } else {
+            out.push_str(&d.to_tex_string());
+        }
+    }
+    out.push_str("}{");
+    if let Some(n) = style {
+        out.push_str(&n.to_string());
+    }
+    out.push('}');
+}
+
 fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
     match node {
         MathNode::Atom(c, _) => write_atom(out, *c),
-        MathNode::Fraction(style, num, den) => {
-            write_cmd(out, style.gold());
-            write_arg(out, num);
-            write_arg(out, den);
-        }
+        MathNode::Fraction(style, num, den) => match style {
+            FracStyle::Genfrac { thickness, style } => {
+                write_cmd(out, "genfrac");
+                out.push_str("{}{}");
+                write_genfrac_args(out, thickness, *style);
+                write_arg(out, num);
+                write_arg(out, den);
+            }
+            _ => {
+                write_cmd(out, &style.gold());
+                write_arg(out, num);
+                write_arg(out, den);
+            }
+        },
         MathNode::Radical(index, body) => {
             write_cmd(out, "sqrt");
             if let Some(index) = index {
@@ -1856,10 +1925,29 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
             if let (
                 Delimiter::Char('('),
                 Delimiter::Char(')'),
-                MathNode::Fraction(FracStyle::Frac, n, d),
+                MathNode::Fraction(
+                    style @ (FracStyle::Binom
+                    | FracStyle::Dbinom
+                    | FracStyle::Tbinom
+                    | FracStyle::Frac),
+                    n,
+                    d,
+                ),
             ) = (open, close, body.as_ref())
             {
-                write_cmd(out, "binom");
+                write_cmd(out, &style.gold());
+                write_arg(out, n);
+                write_arg(out, d);
+            } else if let MathNode::Fraction(FracStyle::Genfrac { thickness, style }, n, d) =
+                body.as_ref()
+            {
+                write_cmd(out, "genfrac");
+                for delim in [open, close] {
+                    out.push('{');
+                    write_delim(out, delim);
+                    out.push('}');
+                }
+                write_genfrac_args(out, thickness, *style);
                 write_arg(out, n);
                 write_arg(out, d);
             } else if let MathNode::Fraction(FracStyle::Frac, n, d) = body.as_ref() {

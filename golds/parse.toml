@@ -923,13 +923,13 @@ expect = "(frac (atom Ord \"a\") (atom Ord \"b\"))"
 name = "choose"
 kind = "ast"
 input = "{n \\choose k}"
-expect = "(delim ( (frac (atom Ord \"n\") (atom Ord \"k\")) ))"
+expect = "(delim ( (binom (atom Ord \"n\") (atom Ord \"k\")) ))"
 
 [[gold]]
 name = "binom"
 kind = "ast"
 input = "\\binom{n}{k}"
-expect = "(delim ( (frac (atom Ord \"n\") (atom Ord \"k\")) ))"
+expect = "(delim ( (binom (atom Ord \"n\") (atom Ord \"k\")) ))"
 
 [[gold]]
 name = "colorbox_frac"
