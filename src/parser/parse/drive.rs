@@ -21,7 +21,7 @@ use crate::parser::token::Token;
 
 use super::{
     apply_scripts, apply_text_style, atom_kind, collapse_text, delim_from_text, finish_env_row,
-    is_empty_node, parse_colspec, parse_tex_dim, peel_row_meta, wrap_row, Stop,
+    is_empty_node, parse_cline_arg, parse_colspec, parse_tex_dim, peel_row_meta, wrap_row, Stop,
 };
 
 /// Run the parser from the current token position.
@@ -303,6 +303,11 @@ enum Cmd {
     Sideset(Box<SidesetState>),
     Substack(Box<SubstackState>),
     Begin(Box<BeginState>),
+    Multicolumn {
+        span: usize,
+        spec: Vec<ColSpec>,
+        phase: One,
+    },
 }
 
 enum Step {
@@ -1208,6 +1213,14 @@ fn step_cmd(
         },
         Cmd::Prescript { sup, sub, phase } => step_prescript(sup, sub, phase, ready),
         Cmd::Sideset(st) => step_sideset(parser, st, ready),
+        Cmd::Multicolumn { span, spec, phase } => match one_call(phase, ready, true, Kind::arg)? {
+            OneOut::Step(step) => Ok(step),
+            OneOut::Node(body) => Ok(Step::Done(MathNode::Multicolumn(
+                *span,
+                mem::take(spec),
+                Box::new(body),
+            ))),
+        },
         Cmd::Substack(st) => step_substack(parser, st, ready),
         Cmd::Begin(st) => step_begin(parser, st, ready),
     }
@@ -1553,6 +1566,8 @@ fn step_begin(
         Some(Token::Command(n)) if n == "end" => 1,
         Some(Token::Command(n)) if n == "hline" => 2,
         Some(Token::Command(n)) if n == "intertext" => 3,
+        Some(Token::Command(n)) if n == "cline" => 4,
+        Some(Token::Command(n)) if n == "hdashline" => 5,
         _ => 0,
     };
     match look {
@@ -1560,6 +1575,18 @@ fn step_begin(
         2 => {
             parser.bump();
             st.rows.push(EnvRow::Hline);
+            Ok(Step::Again)
+        }
+        4 => {
+            parser.bump();
+            let arg = parser.collect_group_text()?;
+            let (a, b) = parse_cline_arg(&arg)?;
+            st.rows.push(EnvRow::Cline(a, b));
+            Ok(Step::Again)
+        }
+        5 => {
+            parser.bump();
+            st.rows.push(EnvRow::Hdashline);
             Ok(Step::Again)
         }
         3 => {
@@ -2154,6 +2181,36 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         }
         "nonumber" | "notag" => Ok(Classified::Node(MathNode::NoNumber)),
         "hline" => Ok(Classified::Node(MathNode::Hline)),
+        "cline" => {
+            let arg = parser.collect_group_text()?;
+            let (a, b) = parse_cline_arg(&arg)?;
+            Ok(Classified::Node(MathNode::Cline(a, b)))
+        }
+        "hdashline" => Ok(Classified::Node(MathNode::Hdashline)),
+        "multicolumn" => {
+            let span_arg = parser.collect_group_text()?;
+            let span: usize = span_arg.trim().parse().map_err(|_| {
+                ParseError::Malformed(format!("multicolumn span `{span_arg}` is not a number"))
+            })?;
+            if span == 0 {
+                return Err(ParseError::Malformed(
+                    "multicolumn span must be at least 1".into(),
+                ));
+            }
+            let spec_arg = parser.collect_group_text()?;
+            let spec = parse_colspec(&spec_arg)?;
+            // Exactly one alignment column in the spec (rules aside).
+            if spec.iter().filter(|c| !c.is_rule()).count() != 1 {
+                return Err(ParseError::Malformed(format!(
+                    "multicolumn spec `{spec_arg}` must hold one of l, c, r"
+                )));
+            }
+            Ok(Classified::Cmd(Cmd::Multicolumn {
+                span,
+                spec,
+                phase: One::Need,
+            }))
+        }
         "intertext" => {
             let run = parser.text_run()?;
             Ok(Classified::Node(MathNode::Intertext(Box::new(

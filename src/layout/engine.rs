@@ -505,6 +505,19 @@ impl Engine<'_> {
             MathNode::Hline => Err(Error::Unsupported {
                 what: "hline outside array".into(),
             }),
+            MathNode::Cline(_, _) => Err(Error::Unsupported {
+                what: "cline outside array".into(),
+            }),
+            MathNode::Hdashline => Err(Error::Unsupported {
+                what: "hdashline outside array".into(),
+            }),
+            // The span is honoured by array_env, which reads it from the
+            // row; anywhere else the body alone would be a fake render,
+            // so matrix() rejects a stray multicolumn before layout.
+            MathNode::Multicolumn(_, _, _) => Ok(Item {
+                class: Some(AtomKind::Inner),
+                bx: self.take_box()?,
+            }),
             MathNode::Intertext(_n) => Ok(Item {
                 class: Some(AtomKind::Ord),
                 bx: self.take_box()?,
@@ -2393,6 +2406,17 @@ impl Engine<'_> {
                 class: Some(AtomKind::Inner),
             });
         }
+        if !matches!(style_m, MatrixStyle::Array | MatrixStyle::Darray) {
+            for row in rows {
+                if let EnvRow::Cells { cells, .. } = row {
+                    if cells.iter().any(contains_multicolumn) {
+                        return Err(Error::Unsupported {
+                            what: "multicolumn outside array".into(),
+                        });
+                    }
+                }
+            }
+        }
         let body_style = if style_m.is_display_env() {
             MathStyle::Display
         } else {
@@ -2763,7 +2787,7 @@ impl Engine<'_> {
         let mut ncols = 0;
         for row in rows {
             match row {
-                EnvRow::Hline => {
+                EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                     extras.push(RowKind::Hline);
                 }
                 EnvRow::Intertext(_) => {
@@ -2811,9 +2835,9 @@ impl Engine<'_> {
         let mut mi = 0;
         for extra in extras {
             match extra {
-                RowKind::Hline => {
+                RowKind::Hline | RowKind::Rules(_) => {
                     return Err(Error::Unsupported {
-                        what: "hline in alignment environment".into(),
+                        what: "rule row in alignment environment".into(),
                     });
                 }
                 RowKind::Intertext(t) => {
@@ -2960,9 +2984,9 @@ impl Engine<'_> {
         let mut kinds = Vec::new();
         for row in rows {
             match row {
-                EnvRow::Hline => {
+                EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                     return Err(Error::Unsupported {
-                        what: "hline in gather".into(),
+                        what: "rule row in gather".into(),
                     });
                 }
                 EnvRow::Intertext(_) => {
@@ -2992,7 +3016,7 @@ impl Engine<'_> {
                     packed.push(self.attach_number(body, num, style));
                     bi += 1;
                 }
-                RowKind::Hline => {}
+                RowKind::Hline | RowKind::Rules(_) => {}
             }
         }
         Ok(Item {
@@ -3071,22 +3095,66 @@ impl Engine<'_> {
         // Between two adjacent rules TeX leaves `\doublerulesep` minus one
         // rule thickness of space.
         let double_gap = &double_rule_sep - &thick;
+        // One entry per written cell: its span and, for \multicolumn, the
+        // spec it carries. Ordinary cells span one column.
+        #[derive(Clone)]
+        struct CellInfo {
+            span: usize,
+            multi_spec: Option<Vec<ColSpec>>,
+        }
         let mut kinds = Vec::new();
         let mut data: Vec<Vec<MathBox>> = Vec::new();
+        let mut infos: Vec<Vec<CellInfo>> = Vec::new();
         let mut ncols_data = 0;
+        let mut has_multicolumn = false;
         for row in rows {
             match row {
                 EnvRow::Hline => kinds.push(RowKind::Hline),
+                // Consecutive \cline / \hdashline share one boundary and
+                // one rule thickness, as in TeX.
+                EnvRow::Cline(a, b) => match kinds.last_mut() {
+                    Some(RowKind::Rules(segs)) => segs.push(RuleSeg::Cline(*a, *b)),
+                    _ => kinds.push(RowKind::Rules(vec![RuleSeg::Cline(*a, *b)])),
+                },
+                EnvRow::Hdashline => match kinds.last_mut() {
+                    Some(RowKind::Rules(segs)) => segs.push(RuleSeg::Hdashline),
+                    _ => kinds.push(RowKind::Rules(vec![RuleSeg::Hdashline])),
+                },
                 EnvRow::Intertext(_) => {
                     kinds.push(RowKind::Intertext(Box::new(self.take_box()?)));
                 }
                 EnvRow::Cells { cells, .. } => {
                     let mut rboxes = Vec::new();
-                    for _cell in cells {
+                    let mut rinfos = Vec::new();
+                    let mut row_cols = 0;
+                    for cell in cells {
                         rboxes.push(self.take_box()?);
+                        let info = match cell {
+                            MathNode::Multicolumn(span, mspec, _) => {
+                                has_multicolumn = true;
+                                CellInfo {
+                                    span: *span,
+                                    multi_spec: Some(mspec.clone()),
+                                }
+                            }
+                            _ => {
+                                if contains_multicolumn(cell) {
+                                    return Err(Error::Unsupported {
+                                        what: "multicolumn not at the start of a cell".into(),
+                                    });
+                                }
+                                CellInfo {
+                                    span: 1,
+                                    multi_spec: None,
+                                }
+                            }
+                        };
+                        row_cols += info.span;
+                        rinfos.push(info);
                     }
-                    ncols_data = ncols_data.max(rboxes.len());
+                    ncols_data = ncols_data.max(row_cols);
                     data.push(rboxes);
+                    infos.push(rinfos);
                     kinds.push(RowKind::Cells);
                 }
             }
@@ -3101,27 +3169,13 @@ impl Engine<'_> {
             spec.push(ColSpec::Center);
             ndata += 1;
         }
-        for row in &mut data {
-            while row.len() < ndata {
-                row.push(MathBox::empty());
-            }
-        }
-        // A rule track has zero width: TeX draws the rule centred in the
-        // intercolumn gap, so it adds nothing to the table width. The rule
-        // itself is drawn later, as an overlay.
-        let mut col_w: Vec<Dim> = vec![Dim::zero(); spec.len()];
-        for row in &data {
-            let mut dj = 0;
-            for (j, sp) in spec.iter().enumerate() {
-                if sp.is_rule() {
-                    continue;
-                }
-                if dj < row.len() {
-                    col_w[j] = col_w[j].max(&row[dj].width);
-                }
-                dj += 1;
-            }
-        }
+        // Data column -> spec track index.
+        let data_track: Vec<usize> = spec
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.is_rule())
+            .map(|(j, _)| j)
+            .collect();
         // Gap between adjacent spec tracks. A vertical rule adds no width:
         // a single rule between two columns splits the ordinary column gap
         // in half on each side, a `||` group adds `\doublerulesep` between
@@ -3164,12 +3218,65 @@ impl Engine<'_> {
                 }
             })
             .collect();
+        // Column widths: single-span cells first, then a multicolumn
+        // wider than its columns (plus the gaps between them) spreads
+        // the excess evenly over the columns it spans.
+        let mut col_w: Vec<Dim> = vec![Dim::zero(); spec.len()];
+        for (row, rinfos) in data.iter().zip(&infos) {
+            let mut dj = 0;
+            for (cell, info) in row.iter().zip(rinfos) {
+                if info.span == 1 && dj < ndata {
+                    let j = data_track[dj];
+                    col_w[j] = col_w[j].max(&cell.width);
+                }
+                dj += info.span;
+            }
+        }
+        let span_width = |col_w: &[Dim], dj: usize, span: usize| -> Dim {
+            let first = data_track[dj];
+            let last = data_track[dj + span - 1];
+            let mut w = Dim::zero();
+            for j in first..=last {
+                if j > first {
+                    w = &w + &gaps[j - 1];
+                }
+                w = &w + &col_w[j];
+            }
+            w
+        };
+        for (row, rinfos) in data.iter().zip(&infos) {
+            let mut dj = 0;
+            for (cell, info) in row.iter().zip(rinfos) {
+                if info.span > 1 && dj + info.span <= ndata {
+                    let have = span_width(&col_w, dj, info.span);
+                    if cell.width.cmp(&have) == Some(std::cmp::Ordering::Greater) {
+                        let excess = &(&cell.width - &have) / &Dim::from_i64(info.span as i64);
+                        for k in 0..info.span {
+                            let j = data_track[dj + k];
+                            col_w[j] = &col_w[j] + &excess;
+                        }
+                    }
+                }
+                dj += info.span;
+            }
+        }
         let mut table_w = Dim::zero();
         for (j, _) in spec.iter().enumerate() {
             if j > 0 {
                 table_w = &table_w + &gaps[j - 1];
             }
             table_w = &table_w + &col_w[j];
+        }
+        let mut track_x: Vec<Dim> = Vec::with_capacity(spec.len());
+        {
+            let mut x = Dim::zero();
+            for (j, _) in spec.iter().enumerate() {
+                if j > 0 {
+                    x = &x + &gaps[j - 1];
+                }
+                track_x.push(x.clone());
+                x = &x + &col_w[j];
+            }
         }
         // A horizontal rule adds only its own thickness, split evenly
         // between height and depth: TeX grows a box with a rule at its
@@ -3180,6 +3287,9 @@ impl Engine<'_> {
         // boundary, whether or not rules intervene.
         let half_thick = &thick / &Dim::from_i64(2);
         let mut packed = Vec::new();
+        // Which data row each packed child is (for segmented vertical
+        // rules when a multicolumn is present); None for glue/rules.
+        let mut packed_row: Vec<Option<usize>> = Vec::new();
         let mut di = 0;
         let mut prev_hline = false;
         let mut seen_row = false;
@@ -3188,106 +3298,284 @@ impl Engine<'_> {
                 RowKind::Hline => {
                     if prev_hline {
                         packed.push(sep_row(double_gap.clone()));
+                        packed_row.push(None);
                     }
                     packed.push(MathBox::rule(
                         table_w.clone(),
                         half_thick.clone(),
                         half_thick.clone(),
                     ));
+                    packed_row.push(None);
+                    prev_hline = true;
+                }
+                RowKind::Rules(segs) => {
+                    if prev_hline {
+                        packed.push(sep_row(double_gap.clone()));
+                        packed_row.push(None);
+                    }
+                    let mut layers = Vec::new();
+                    for seg in &segs {
+                        match seg {
+                            RuleSeg::Cline(a, b) => {
+                                if *b > ndata {
+                                    return Err(Error::Unsupported {
+                                        what: format!(
+                                            "cline {a}-{b} past the last column ({ndata})"
+                                        ),
+                                    });
+                                }
+                                let first = data_track[a - 1];
+                                let last = data_track[b - 1];
+                                // The rule covers its columns and half
+                                // the gap on each side, flush at the
+                                // table edges.
+                                let left_ext = if first == 0 {
+                                    Dim::zero()
+                                } else {
+                                    &gaps[first - 1] / &Dim::from_i64(2)
+                                };
+                                let right_ext = if last + 1 >= spec.len() {
+                                    Dim::zero()
+                                } else {
+                                    &gaps[last] / &Dim::from_i64(2)
+                                };
+                                let x = &track_x[first] - &left_ext;
+                                let w = &(&track_x[last] + &col_w[last] + &right_ext) - &x;
+                                layers.push(MathBox::hpack(vec![
+                                    MathBox::kern(x),
+                                    MathBox::rule(w, half_thick.clone(), half_thick.clone()),
+                                ]));
+                            }
+                            RuleSeg::Hdashline => {
+                                layers.push(self.dashed_rule(&table_w, &half_thick));
+                            }
+                        }
+                    }
+                    let row = if layers.len() == 1 {
+                        let mut layer = layers.pop().unwrap_or_else(MathBox::empty);
+                        layer.width = table_w.clone();
+                        layer.height = half_thick.clone();
+                        layer.depth = half_thick.clone();
+                        layer
+                    } else {
+                        MathBox {
+                            width: table_w.clone(),
+                            height: half_thick.clone(),
+                            depth: half_thick.clone(),
+                            italic: Dim::zero(),
+                            shift: Dim::zero(),
+                            content: BoxContent::Overlap(layers),
+                        }
+                    };
+                    packed.push(row);
+                    packed_row.push(None);
                     prev_hline = true;
                 }
                 RowKind::Intertext(t) => {
                     if !packed.is_empty() {
                         packed.push(sep_row(row_sep.clone()));
+                        packed_row.push(None);
                     }
                     packed.push(*t);
+                    packed_row.push(None);
                     seen_row = true;
                     prev_hline = false;
                 }
                 RowKind::Cells => {
                     if seen_row {
                         packed.push(sep_row(row_sep.clone()));
+                        packed_row.push(None);
                     }
                     let row = &data[di];
+                    let rinfos = &infos[di];
                     let mut parts = Vec::new();
                     let mut dj = 0;
-                    for (j, sp) in spec.iter().enumerate() {
+                    let mut ci = 0;
+                    let mut j = 0;
+                    while j < spec.len() {
+                        if spec[j].is_rule() {
+                            if j > 0 {
+                                parts.push(MathBox::kern(gaps[j - 1].clone()));
+                            }
+                            // Zero-width track: the rule is an overlay.
+                            parts.push(MathBox::kern(Dim::zero()));
+                            j += 1;
+                            continue;
+                        }
                         if j > 0 {
                             parts.push(MathBox::kern(gaps[j - 1].clone()));
                         }
-                        if sp.is_rule() {
-                            // Zero-width track: the rule is an overlay.
-                            parts.push(MathBox::kern(Dim::zero()));
-                        } else {
-                            let cell = row.get(dj).cloned().unwrap_or_else(MathBox::empty);
-                            parts.push(align_in(cell, &col_w[j], *sp));
-                            dj += 1;
-                        }
+                        let info = rinfos.get(ci);
+                        let span = info.map_or(1, |i| i.span).min(ndata - dj);
+                        let cell = row.get(ci).cloned().unwrap_or_else(MathBox::empty);
+                        let align = match info.and_then(|i| i.multi_spec.as_ref()) {
+                            Some(mspec) => mspec
+                                .iter()
+                                .find(|c| !c.is_rule())
+                                .copied()
+                                .unwrap_or(ColSpec::Center),
+                            None => spec[j],
+                        };
+                        let width = span_width(&col_w, dj, span);
+                        parts.push(align_in(cell, &width, align));
+                        dj += span;
+                        ci += 1;
+                        j = data_track[dj - 1] + 1;
                     }
                     packed.push(MathBox::hpack(parts));
+                    packed_row.push(Some(di));
                     di += 1;
                     seen_row = true;
                     prev_hline = false;
                 }
             }
         }
-        let mut table = MathBox::vpack(packed);
-        // Draw each vertical rule once across the complete table, including
-        // row glue and horizontal rules. Per-cell rules leave broken borders.
-        // A rule is drawn centred in the intercolumn gap it sits in, so a
-        // run of rules is centred in its gap as a group; a run at an outer
-        // edge is drawn flush inside the table, which has no outer margin.
-        let mut overlays = Vec::new();
-        let mut track_x: Vec<Dim> = Vec::with_capacity(spec.len());
-        let mut x = Dim::zero();
-        for (j, _) in spec.iter().enumerate() {
-            if j > 0 {
-                x = &x + &gaps[j - 1];
+        // Vertical rule x positions from the preamble, with their track
+        // index. A rule is drawn centred in the intercolumn gap it sits
+        // in, so a run of rules is centred in its gap as a group; a run
+        // at an outer edge is drawn flush inside the table, which has
+        // no outer margin.
+        let mut preamble_rules: Vec<(usize, Dim)> = Vec::new();
+        {
+            let mut j = 0;
+            while j < spec.len() {
+                if !spec[j].is_rule() {
+                    j += 1;
+                    continue;
+                }
+                let start = j;
+                while j < spec.len() && spec[j].is_rule() {
+                    j += 1;
+                }
+                let end = j - 1;
+                let count = end - start + 1;
+                let gap_before = if start > 0 {
+                    gaps[start - 1].clone()
+                } else {
+                    Dim::zero()
+                };
+                let gap_after = if end + 1 < spec.len() {
+                    gaps[end].clone()
+                } else {
+                    Dim::zero()
+                };
+                let span_start = &track_x[start] - &gap_before;
+                let span_end = &track_x[end] + &gap_after;
+                let group_width = &thick * &Dim::from_i64(count as i64)
+                    + &double_rule_sep * &Dim::from_i64((count - 1) as i64);
+                let group_left = if start == 0 {
+                    span_start.clone()
+                } else if end + 1 == spec.len() {
+                    &span_end - &group_width
+                } else {
+                    let span = &span_end - &span_start;
+                    let spare = &span - &group_width;
+                    &span_start + &(&spare / &Dim::from_i64(2))
+                };
+                for i in 0..count {
+                    let rule_x =
+                        &group_left + &(&thick + &double_rule_sep) * &Dim::from_i64(i as i64);
+                    preamble_rules.push((start + i, rule_x));
+                }
             }
-            track_x.push(x.clone());
-            x = &x + &col_w[j];
         }
-        let mut j = 0;
-        while j < spec.len() {
-            if !spec[j].is_rule() {
-                j += 1;
-                continue;
-            }
-            let start = j;
-            while j < spec.len() && spec[j].is_rule() {
-                j += 1;
-            }
-            let end = j - 1;
-            let count = end - start + 1;
-            let gap_before = if start > 0 {
-                gaps[start - 1].clone()
-            } else {
-                Dim::zero()
-            };
-            let gap_after = if end + 1 < spec.len() {
-                gaps[end].clone()
-            } else {
-                Dim::zero()
-            };
-            let span_start = &track_x[start] - &gap_before;
-            let span_end = &track_x[end] + &gap_after;
-            let group_width = &thick * &Dim::from_i64(count as i64)
-                + &double_rule_sep * &Dim::from_i64((count - 1) as i64);
-            let group_left = if start == 0 {
-                span_start.clone()
-            } else if end + 1 == spec.len() {
-                &span_end - &group_width
-            } else {
-                let span = &span_end - &span_start;
-                let spare = &span - &group_width;
-                &span_start + &(&spare / &Dim::from_i64(2))
-            };
-            for i in 0..count {
-                let rule_x = &group_left + &(&thick + &double_rule_sep) * &Dim::from_i64(i as i64);
+        let mut table = MathBox::vpack(packed.clone());
+        let mut overlays = Vec::new();
+        if !has_multicolumn {
+            // Draw each vertical rule once across the complete table,
+            // including row glue and horizontal rules. Per-cell rules
+            // leave broken borders.
+            for (_, rule_x) in &preamble_rules {
                 overlays.push(MathBox::hpack(vec![
-                    MathBox::kern(rule_x),
+                    MathBox::kern(rule_x.clone()),
                     MathBox::rule(thick.clone(), table.height.clone(), table.depth.clone()),
                 ]));
+            }
+        } else {
+            // A multicolumn interrupts preamble rules inside its span
+            // and may add its own border rules, so vertical rules are
+            // drawn per packed row segment.
+            let mut y_below = Dim::zero();
+            for (idx, child) in packed.iter().enumerate() {
+                // Baseline drop of this child from the table baseline.
+                let offset = if idx == 0 {
+                    y_below = child.depth.clone();
+                    Dim::zero()
+                } else {
+                    let offset = &y_below + &child.height;
+                    y_below = &y_below + &(&child.height + &child.depth);
+                    offset
+                };
+                let mut xs: Vec<Dim> = Vec::new();
+                match packed_row[idx] {
+                    None => {
+                        xs.extend(preamble_rules.iter().map(|(_, x)| x.clone()));
+                    }
+                    Some(r) => {
+                        // Spans in this row, as (first track, last track).
+                        let mut spans: Vec<(usize, usize, &CellInfo)> = Vec::new();
+                        let mut dj = 0;
+                        for info in &infos[r] {
+                            if info.multi_spec.is_some() && dj + info.span <= ndata {
+                                spans.push((data_track[dj], data_track[dj + info.span - 1], info));
+                            }
+                            dj += info.span;
+                        }
+                        for (track, x) in &preamble_rules {
+                            let internal = spans
+                                .iter()
+                                .any(|(first, last, _)| first < track && track < last);
+                            if !internal {
+                                xs.push(x.clone());
+                            }
+                        }
+                        for (first, last, info) in &spans {
+                            let mspec = info.multi_spec.as_ref().map_or(&[][..], |v| v);
+                            let leading = mspec.iter().take_while(|c| c.is_rule()).count();
+                            let trailing = mspec.iter().rev().take_while(|c| c.is_rule()).count();
+                            if leading > 0 && !preamble_rules.iter().any(|(t, _)| *t + 1 == *first)
+                            {
+                                let base = if *first == 0 {
+                                    Dim::zero()
+                                } else {
+                                    &(&track_x[*first] - &(&gaps[first - 1] / &Dim::from_i64(2)))
+                                        - &(&thick / &Dim::from_i64(2))
+                                };
+                                for i in 0..leading {
+                                    xs.push(
+                                        &base
+                                            + &(&thick + &double_rule_sep)
+                                                * &Dim::from_i64(i as i64),
+                                    );
+                                }
+                            }
+                            if trailing > 0 && !preamble_rules.iter().any(|(t, _)| *t == *last + 1)
+                            {
+                                let right_edge = &track_x[*last] + &col_w[*last];
+                                let base = if *last + 1 >= spec.len() {
+                                    &table_w - &thick
+                                } else {
+                                    &(&right_edge + &(&gaps[*last] / &Dim::from_i64(2)))
+                                        - &(&thick / &Dim::from_i64(2))
+                                };
+                                for i in 0..trailing {
+                                    xs.push(
+                                        &base
+                                            - &(&thick + &double_rule_sep)
+                                                * &Dim::from_i64(i as i64),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                for x in xs {
+                    let seg = MathBox::hpack(vec![
+                        MathBox::kern(x),
+                        MathBox::rule(thick.clone(), child.height.clone(), child.depth.clone()),
+                    ]);
+                    overlays.push(seg.with_shift(-offset.clone()));
+                }
             }
         }
         if !overlays.is_empty() {
@@ -3299,6 +3587,41 @@ impl Engine<'_> {
             class: Some(AtomKind::Inner),
             bx: table,
         })
+    }
+
+    /// `\hdashline`: arydshln's default 4pt dash / 4pt gap across the
+    /// table width, one rule thickness tall.
+    fn dashed_rule(&self, width: &Dim, half_thick: &Dim) -> MathBox {
+        let dash = self.tex_points_in_root_em(4);
+        let mut parts = Vec::new();
+        let mut x = Dim::zero();
+        while x.cmp(width) == Some(std::cmp::Ordering::Less) {
+            let remaining = width - &x;
+            let seg = if remaining.cmp(&dash) == Some(std::cmp::Ordering::Less) {
+                remaining
+            } else {
+                dash.clone()
+            };
+            parts.push(MathBox::rule(
+                seg.clone(),
+                half_thick.clone(),
+                half_thick.clone(),
+            ));
+            x = &x + &seg;
+            if x.cmp(width) == Some(std::cmp::Ordering::Less) {
+                let gap = {
+                    let remaining = width - &x;
+                    if remaining.cmp(&dash) == Some(std::cmp::Ordering::Less) {
+                        remaining
+                    } else {
+                        dash.clone()
+                    }
+                };
+                parts.push(MathBox::kern(gap.clone()));
+                x = &x + &gap;
+            }
+        }
+        MathBox::hpack(parts)
     }
 }
 
@@ -3324,7 +3647,124 @@ fn shifted_hpack(children: Vec<MathBox>) -> MathBox {
 enum RowKind {
     Cells,
     Hline,
+    /// One boundary of `\cline` / `\hdashline` segments (array only).
+    Rules(Vec<RuleSeg>),
     Intertext(Box<MathBox>),
+}
+
+enum RuleSeg {
+    Cline(usize, usize),
+    Hdashline,
+}
+
+/// True when `node` holds a `\multicolumn` anywhere inside it. Only a
+/// multicolumn that is the whole array cell is honoured; a nested one
+/// is an error rather than a silently unspanned render.
+fn contains_multicolumn(node: &MathNode) -> bool {
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        match n {
+            MathNode::Multicolumn(_, _, _) => return true,
+            MathNode::Row(v) | MathNode::Substack(v) => stack.extend(v.iter()),
+            MathNode::Fraction(_, a, b)
+            | MathNode::Superscript(a, b)
+            | MathNode::Subscript(a, b)
+            | MathNode::CancelTo(a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            MathNode::SubSup(a, b, c) => {
+                stack.push(a);
+                stack.push(b);
+                stack.push(c);
+            }
+            MathNode::Radical(deg, body) => {
+                stack.push(body);
+                if let Some(deg) = deg {
+                    stack.push(deg);
+                }
+            }
+            MathNode::Delimited(_, body, _)
+            | MathNode::Accent(body, _)
+            | MathNode::Color(_, body)
+            | MathNode::TextColor(_, body)
+            | MathNode::ColorBox(_, body)
+            | MathNode::FColorBox(_, _, body)
+            | MathNode::Phantom(_, body)
+            | MathNode::Intertext(body)
+            | MathNode::Classed(_, body)
+            | MathNode::Adjust(_, body)
+            | MathNode::Tag { body, .. } => stack.push(body),
+            MathNode::Above(_, a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+                stack.push(body);
+                if let Some(x) = sup {
+                    stack.push(x);
+                }
+                if let Some(x) = sub {
+                    stack.push(x);
+                }
+            }
+            MathNode::OpLimits { base, sub, sup, .. } => {
+                stack.push(base);
+                if let Some(x) = sub {
+                    stack.push(x);
+                }
+                if let Some(x) = sup {
+                    stack.push(x);
+                }
+            }
+            MathNode::Matrix(_, _, rows) => {
+                for row in rows {
+                    match row {
+                        EnvRow::Cells { cells, .. } => stack.extend(cells.iter()),
+                        EnvRow::Intertext(body) => stack.push(body),
+                        EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
+                    }
+                }
+            }
+            MathNode::Sum(lo, hi) | MathNode::Product(lo, hi) | MathNode::Integral(_, lo, hi) => {
+                if let Some(hi) = hi {
+                    stack.push(hi);
+                }
+                if let Some(lo) = lo {
+                    stack.push(lo);
+                }
+            }
+            MathNode::Limit(lo) => {
+                if let Some(lo) = lo {
+                    stack.push(lo);
+                }
+            }
+            MathNode::OverUnder(base, over, under) => {
+                stack.push(base);
+                if let Some(over) = over {
+                    stack.push(over);
+                }
+                if let Some(under) = under {
+                    stack.push(under);
+                }
+            }
+            MathNode::Atom(_, _)
+            | MathNode::SizedDelim(_, _, _)
+            | MathNode::Text(_, _)
+            | MathNode::Space(_)
+            | MathNode::Operator(_, _)
+            | MathNode::Symbol(_)
+            | MathNode::Strut(_, _)
+            | MathNode::Ref(_)
+            | MathNode::EqRef(_)
+            | MathNode::Label(_)
+            | MathNode::NoNumber
+            | MathNode::Hline
+            | MathNode::Cline(_, _)
+            | MathNode::Hdashline => {}
+        }
+    }
+    false
 }
 
 fn data_cells(rows: &[EnvRow]) -> Result<Vec<Vec<MathNode>>, Error> {
@@ -3332,9 +3772,9 @@ fn data_cells(rows: &[EnvRow]) -> Result<Vec<Vec<MathNode>>, Error> {
     for r in rows {
         match r {
             EnvRow::Cells { cells, .. } => out.push(cells.clone()),
-            EnvRow::Hline => {
+            EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                 return Err(Error::Unsupported {
-                    what: "hline in this environment".into(),
+                    what: "rule row in this environment".into(),
                 });
             }
             EnvRow::Intertext(_) => {
@@ -3846,7 +4286,10 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::Strut(_, _)
             | MathNode::Label(_)
             | MathNode::NoNumber
-            | MathNode::Hline => return None,
+            | MathNode::Hline
+            | MathNode::Cline(_, _)
+            | MathNode::Hdashline => return None,
+            MathNode::Multicolumn(_, _, _) => return Some(AtomKind::Inner),
         }
     }
 }

@@ -290,7 +290,7 @@ impl Engine<'_> {
                 Cells(Vec<&'a MathNode>),
             }
             let plan = match &walk.rows[walk.index] {
-                EnvRow::Hline => RowPlan::Hline,
+                EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => RowPlan::Hline,
                 EnvRow::Intertext(body) => RowPlan::Intertext(body),
                 EnvRow::Cells { cells, .. } => RowPlan::Cells(cells.iter().collect()),
             };
@@ -336,7 +336,7 @@ impl Engine<'_> {
         }
         let kids = results.split_off(results.len() - walk.pending);
         match &walk.rows[walk.index] {
-            EnvRow::Hline => {
+            EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {
                 return Err(Error::Unsupported {
                     what: "internal: align row".into(),
                 });
@@ -444,6 +444,7 @@ impl Engine<'_> {
             MathNode::Intertext(body) | MathNode::Tag { body, .. } => {
                 jobs.push(tree(body, MathStyle::Text));
             }
+            MathNode::Multicolumn(_, _, body) => jobs.push(tree(body, style)),
             MathNode::Accent(base, kind) => {
                 let nucleus = if is_tex_accent(*kind) {
                     style.cramp()
@@ -506,7 +507,9 @@ impl Engine<'_> {
             | MathNode::EqRef(_)
             | MathNode::Label(_)
             | MathNode::NoNumber
-            | MathNode::Hline => {}
+            | MathNode::Hline
+            | MathNode::Cline(_, _)
+            | MathNode::Hdashline => {}
         }
         Ok(jobs)
     }
@@ -556,7 +559,7 @@ impl Engine<'_> {
             MatrixStyle::Gather | MatrixStyle::GatherStar | MatrixStyle::Gathered => {
                 for row in rows {
                     match row {
-                        EnvRow::Hline => {}
+                        EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
                         EnvRow::Intertext(body) => jobs.push(tree(body, MathStyle::Text)),
                         EnvRow::Cells { cells, .. } => {
                             self.push_row_job(
@@ -601,7 +604,7 @@ impl Engine<'_> {
                 };
                 for row in rows {
                     match row {
-                        EnvRow::Hline => {}
+                        EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
                         EnvRow::Intertext(body) => jobs.push(tree(body, MathStyle::Text)),
                         EnvRow::Cells { cells, .. } => {
                             for cell in cells {

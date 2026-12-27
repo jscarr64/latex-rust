@@ -643,6 +643,10 @@ pub enum EnvRow {
     },
     /// `\hline`
     Hline,
+    /// `\cline{a-b}`: rule over columns `a` through `b` (1-based, inclusive).
+    Cline(usize, usize),
+    /// `\hdashline`: dashed rule over the whole array (arydshln).
+    Hdashline,
     /// `\intertext{...}`
     Intertext(Box<MathNode>),
 }
@@ -991,6 +995,13 @@ pub enum MathNode {
     NoNumber,
     /// `\hline` (peeled into [`EnvRow::Hline`] in environments).
     Hline,
+    /// `\cline{a-b}` (peeled into [`EnvRow::Cline`] in environments).
+    Cline(usize, usize),
+    /// `\hdashline` (peeled into [`EnvRow::Hdashline`] in environments).
+    Hdashline,
+    /// `\multicolumn{n}{spec}{body}`: an array cell spanning `n`
+    /// columns, aligned (and ruled) as `spec` says.
+    Multicolumn(usize, Vec<ColSpec>, Box<MathNode>),
     /// `\intertext{...}`
     Intertext(Box<MathNode>),
     /// `\sum` with optional lower / upper limits.
@@ -1120,7 +1131,9 @@ impl MathNode {
                 push_opt(out, index);
                 push_box(out, body);
             }
-            Self::Delimited(_, body, _) | Self::Intertext(body) => push_box(out, body),
+            Self::Delimited(_, body, _) | Self::Intertext(body) | Self::Multicolumn(_, _, body) => {
+                push_box(out, body)
+            }
             Self::Row(items) | Self::Substack(items) => out.append(items),
             Self::Matrix(_, _, rows) => {
                 for row in rows {
@@ -1166,6 +1179,8 @@ impl MathNode {
             | Self::Label(_)
             | Self::NoNumber
             | Self::Hline
+            | Self::Cline(_, _)
+            | Self::Hdashline
             | Self::Text(_, _)
             | Self::Space(_)
             | Self::Operator(_, _)
@@ -1183,7 +1198,7 @@ impl EnvRow {
                 out.append(cells);
                 number.drain_node(out);
             }
-            Self::Hline => {}
+            Self::Hline | Self::Cline(_, _) | Self::Hdashline => {}
             Self::Intertext(body) => push_box(out, body),
         }
     }
@@ -1243,6 +1258,7 @@ enum Finish {
         has_sub: bool,
         has_sup: bool,
     },
+    Multicolumn(usize, Vec<ColSpec>),
 }
 
 enum PairKind {
@@ -1276,6 +1292,8 @@ enum WrapKind {
 
 enum RowPlan {
     Hline,
+    Cline(usize, usize),
+    Hdashline,
     Intertext,
     Cells {
         n: usize,
@@ -1321,6 +1339,8 @@ fn schedule_clone<'a>(
         MathNode::Label(key) => done.push(MathNode::Label(key.clone())),
         MathNode::NoNumber => done.push(MathNode::NoNumber),
         MathNode::Hline => done.push(MathNode::Hline),
+        MathNode::Cline(a, b) => done.push(MathNode::Cline(*a, *b)),
+        MathNode::Hdashline => done.push(MathNode::Hdashline),
         MathNode::Text(text, style) => done.push(MathNode::Text(text.clone(), *style)),
         MathNode::Space(kind) => done.push(MathNode::Space(kind.clone())),
         MathNode::Operator(name, limits) => {
@@ -1496,6 +1516,10 @@ fn schedule_clone<'a>(
             }
             tasks.push(CloneTask::Node(base));
         }
+        MathNode::Multicolumn(span, spec, body) => {
+            tasks.push(CloneTask::Finish(Finish::Multicolumn(*span, spec.clone())));
+            tasks.push(CloneTask::Node(body));
+        }
     }
 }
 
@@ -1550,6 +1574,8 @@ fn schedule_matrix<'a>(
     for row in rows {
         match row {
             EnvRow::Hline => plan.push(RowPlan::Hline),
+            EnvRow::Cline(a, b) => plan.push(RowPlan::Cline(*a, *b)),
+            EnvRow::Hdashline => plan.push(RowPlan::Hdashline),
             EnvRow::Intertext(body) => {
                 plan.push(RowPlan::Intertext);
                 kids.push(body.as_ref());
@@ -1743,6 +1769,10 @@ fn finish_clone(finish: Finish, done: &mut Vec<MathNode>) {
                 sup,
             });
         }
+        Finish::Multicolumn(span, spec) => {
+            let body = Box::new(pop_node(done));
+            done.push(MathNode::Multicolumn(span, spec, body));
+        }
         Finish::Matrix { style, cols, rows } => {
             let n = matrix_child_count(&rows);
             let start = done.len().saturating_sub(n);
@@ -1752,6 +1782,8 @@ fn finish_clone(finish: Finish, done: &mut Vec<MathNode>) {
             for row in rows {
                 built.push(match row {
                     RowPlan::Hline => EnvRow::Hline,
+                    RowPlan::Cline(a, b) => EnvRow::Cline(a, b),
+                    RowPlan::Hdashline => EnvRow::Hdashline,
                     RowPlan::Intertext => {
                         EnvRow::Intertext(Box::new(kids.next().unwrap_or(MathNode::Hline)))
                     }
@@ -1785,7 +1817,7 @@ fn matrix_child_count(rows: &[RowPlan]) -> usize {
     let mut n = 0usize;
     for row in rows {
         match row {
-            RowPlan::Hline => {}
+            RowPlan::Hline | RowPlan::Cline(_, _) | RowPlan::Hdashline => {}
             RowPlan::Intertext => n = n.saturating_add(1),
             RowPlan::Cells {
                 n: cells, number, ..
@@ -2078,6 +2110,18 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
         MathNode::Label(k) => gold_text(buf, format!("(label {k})")),
         MathNode::NoNumber => gold_text(buf, "(nonumber)"),
         MathNode::Hline => gold_text(buf, "(hline)"),
+        MathNode::Cline(a, b) => gold_text(buf, format!("(cline {a} {b})")),
+        MathNode::Hdashline => gold_text(buf, "(hdashline)"),
+        MathNode::Multicolumn(span, spec, body) => {
+            let mut head = format!("(multicolumn {span} ");
+            for c in spec {
+                head.push(c.gold());
+            }
+            head.push(' ');
+            gold_text(buf, head);
+            gold_node(buf, body);
+            gold_text(buf, ")");
+        }
         MathNode::Intertext(n) => {
             gold_text(buf, "(intertext ");
             gold_node(buf, n);
@@ -2241,6 +2285,8 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
 fn gold_row<'a>(buf: &mut Vec<GoldOp<'a>>, row: &'a EnvRow) {
     match row {
         EnvRow::Hline => gold_text(buf, "(hline)"),
+        EnvRow::Cline(a, b) => gold_text(buf, format!("(cline {a} {b})")),
+        EnvRow::Hdashline => gold_text(buf, "(hdashline)"),
         EnvRow::Intertext(n) => {
             gold_text(buf, "(intertext ");
             gold_node(buf, n);
@@ -2519,6 +2565,19 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
         MathNode::Label(key) => write_braced_text(out, "label", key),
         MathNode::NoNumber => write_cmd(out, "nonumber"),
         MathNode::Hline => write_cmd(out, "hline"),
+        MathNode::Cline(a, b) => write_cline(out, *a, *b),
+        MathNode::Hdashline => write_cmd(out, "hdashline"),
+        MathNode::Multicolumn(span, spec, body) => {
+            write_cmd(out, "multicolumn");
+            out.push('{');
+            out.push_str(&span.to_string());
+            out.push_str("}{");
+            for col in spec {
+                out.push(col.gold());
+            }
+            out.push('}');
+            write_group(out, body);
+        }
         MathNode::Intertext(body) => write_intertext(out, body),
         MathNode::Sum(lower, upper) => {
             write_op_scripts(out, "sum", lower.as_deref(), upper.as_deref())
@@ -3177,6 +3236,15 @@ fn write_script_arg<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
     }
 }
 
+fn write_cline(out: &mut LatexBuf<'_>, a: usize, b: usize) {
+    write_cmd(out, "cline");
+    out.push('{');
+    out.push_str(&a.to_string());
+    out.push('-');
+    out.push_str(&b.to_string());
+    out.push('}');
+}
+
 fn write_matrix<'a>(
     out: &mut LatexBuf<'a>,
     style: MatrixStyle,
@@ -3213,6 +3281,8 @@ fn write_matrix<'a>(
         prev_cells = cells;
         match row {
             EnvRow::Hline => write_cmd(out, "hline"),
+            EnvRow::Cline(a, b) => write_cline(out, *a, *b),
+            EnvRow::Hdashline => write_cmd(out, "hdashline"),
             EnvRow::Intertext(body) => write_intertext(out, body),
             EnvRow::Cells {
                 cells,

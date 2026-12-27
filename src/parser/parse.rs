@@ -984,7 +984,7 @@ fn peel_row_meta(mut node: MathNode, number: &mut EqNumber, labels: &mut Vec<Str
         MathNode::NoNumber => Kind::NoNumber,
         MathNode::Tag { .. } => Kind::Tag,
         MathNode::Label(_) => Kind::Label,
-        MathNode::Hline => Kind::Hline,
+        MathNode::Hline | MathNode::Cline(_, _) | MathNode::Hdashline => Kind::Hline,
         MathNode::Intertext(_) => Kind::Intertext,
         MathNode::Row(_) => Kind::Row,
         _ => Kind::Other,
@@ -1009,7 +1009,7 @@ fn peel_row_meta(mut node: MathNode, number: &mut EqNumber, labels: &mut Vec<Str
             }
             MathNode::Row(Vec::new())
         }
-        Kind::Hline => MathNode::Hline,
+        Kind::Hline => node,
         Kind::Intertext => {
             let body = if let MathNode::Intertext(body) = &mut node {
                 std::mem::replace(body, Box::new(MathNode::Hline))
@@ -1038,8 +1038,13 @@ fn peel_row_meta(mut node: MathNode, number: &mut EqNumber, labels: &mut Vec<Str
 }
 
 fn finish_env_row(cells: Vec<MathNode>, number: EqNumber, labels: Vec<String>) -> EnvRow {
-    if cells.len() == 1 && matches!(cells[0], MathNode::Hline) {
-        return EnvRow::Hline;
+    if cells.len() == 1 {
+        match &cells[0] {
+            MathNode::Hline => return EnvRow::Hline,
+            MathNode::Cline(a, b) => return EnvRow::Cline(*a, *b),
+            MathNode::Hdashline => return EnvRow::Hdashline,
+            _ => {}
+        }
     }
     if cells.len() == 1 {
         if let MathNode::Intertext(n) = &cells[0] {
@@ -1051,6 +1056,20 @@ fn finish_env_row(cells: Vec<MathNode>, number: EqNumber, labels: Vec<String>) -
         number,
         labels,
     }
+}
+
+/// `\cline{a-b}` argument: 1-based inclusive column range.
+fn parse_cline_arg(arg: &str) -> Result<(usize, usize), ParseError> {
+    let bad = || ParseError::Malformed(format!("cline range `{arg}` is not a-b"));
+    let (a, b) = arg.trim().split_once('-').ok_or_else(bad)?;
+    let a: usize = a.trim().parse().map_err(|_| bad())?;
+    let b: usize = b.trim().parse().map_err(|_| bad())?;
+    if a == 0 || b < a {
+        return Err(ParseError::Malformed(format!(
+            "cline range `{arg}` must start at 1 and not run backwards"
+        )));
+    }
+    Ok((a, b))
 }
 
 fn is_empty_node(n: &MathNode) -> bool {

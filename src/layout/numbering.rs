@@ -181,7 +181,7 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
                         }
                     }
                     EnvRow::Intertext(body) => stack.push(Collect::Node(body)),
-                    EnvRow::Hline => {}
+                    EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
                 }
             }
         }
@@ -210,6 +210,7 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
             }
         }
         MathNode::Delimited(_, body, _)
+        | MathNode::Multicolumn(_, _, body)
         | MathNode::Accent(body, _)
         | MathNode::Color(_, body)
         | MathNode::TextColor(_, body)
@@ -271,7 +272,9 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
         | MathNode::EqRef(_)
         | MathNode::Label(_)
         | MathNode::NoNumber
-        | MathNode::Hline => {}
+        | MathNode::Hline
+        | MathNode::Cline(_, _)
+        | MathNode::Hdashline => {}
     }
 }
 
@@ -316,7 +319,7 @@ fn number_matrix(style: MatrixStyle, rows: &[EnvRow], st: &mut NumberingState) {
     } else if style.numbers_rows() {
         for row in rows {
             match row {
-                EnvRow::Intertext(_) | EnvRow::Hline => {}
+                EnvRow::Intertext(_) | EnvRow::Hline | EnvRow::Cline(_, _) | EnvRow::Hdashline => {}
                 EnvRow::Cells { number, labels, .. } => {
                     let display = assign(number, st);
                     if let Some(d) = &display {
