@@ -14,8 +14,8 @@ use crate::color::Color;
 use crate::dim::Dim;
 use crate::error::ParseError;
 use crate::parser::ast::{
-    AccentKind, AtomKind, ColSpec, Delimiter, EnvRow, EqNumber, FracStyle, IntegralKind, MathNode,
-    MatrixStyle, PhantomKind, SpaceKind, TextStyle,
+    AccentKind, AdjustKind, AtomKind, ColSpec, Delimiter, EnvRow, EqNumber, FracStyle,
+    IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextStyle,
 };
 use crate::parser::token::Token;
 
@@ -173,6 +173,21 @@ struct SubstackState {
     phase: SubPhase,
 }
 
+struct SidesetState {
+    sup: Option<Box<MathNode>>,
+    sub: Option<Box<MathNode>>,
+    phase: SidesetPhase,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidesetPhase {
+    Open,
+    Scan,
+    WaitSup,
+    WaitSub,
+    Finish,
+}
+
 struct BeginState {
     name: String,
     style: MatrixStyle,
@@ -253,6 +268,20 @@ enum Cmd {
     Tail {
         phase: One,
     },
+    Adjust {
+        kind: AdjustKind,
+        phase: One,
+    },
+    Classed {
+        kind: AtomKind,
+        phase: One,
+    },
+    Prescript {
+        sup: Option<Box<MathNode>>,
+        sub: Option<Box<MathNode>>,
+        phase: u8,
+    },
+    Sideset(Box<SidesetState>),
     Substack(Box<SubstackState>),
     Begin(Box<BeginState>),
 }
@@ -527,31 +556,73 @@ fn step_atom(
             let mut limits = None;
             loop {
                 let look = match parser.peek_ws() {
-                    Some(Token::Command(n)) if n == "limits" => 1,
-                    Some(Token::Command(n)) if n == "nolimits" => 2,
-                    _ => 0,
+                    Some(Token::Command(n)) if n == "limits" => Some(LimitsMode::Limits),
+                    Some(Token::Command(n)) if n == "nolimits" => Some(LimitsMode::NoLimits),
+                    Some(Token::Command(n)) if n == "displaylimits" => {
+                        Some(LimitsMode::DisplayLimits)
+                    }
+                    _ => None,
                 };
                 match look {
-                    1 => {
+                    Some(mode) => {
                         parser.bump();
-                        limits = Some(true);
+                        limits = Some(mode);
                     }
-                    2 => {
-                        parser.bump();
-                        limits = Some(false);
-                    }
-                    _ => break,
+                    None => break,
                 }
             }
-            if let Some(flag) = limits {
-                if let MathNode::Operator(_, slot) = &mut nucleus {
-                    *slot = flag;
-                }
+            if let Some(mode) = limits {
+                nucleus = apply_limits_mode(nucleus, mode);
             }
             *phase = AtomPhase::GotScripts;
             Ok(Step::Call(Kind::scripts(nucleus), false))
         }
         AtomPhase::GotScripts => Ok(Step::Done(take_node(ready)?)),
+    }
+}
+
+/// `\limits` / `\nolimits` on a text operator set its flag, as before.
+/// `\displaylimits`, and any mode on a large operator or `\mathop` body,
+/// wrap the nucleus in [`MathNode::OpLimits`] for the scripts that follow.
+/// A mode after a plain atom is ignored, as it was before.
+fn apply_limits_mode(mut nucleus: MathNode, mode: LimitsMode) -> MathNode {
+    enum Shape {
+        Operator,
+        Wrap,
+        Already,
+        Ignore,
+    }
+    let shape = match &nucleus {
+        MathNode::Operator(..) if mode != LimitsMode::DisplayLimits => Shape::Operator,
+        MathNode::Operator(..)
+        | MathNode::Sum(..)
+        | MathNode::Product(..)
+        | MathNode::Integral(..)
+        | MathNode::Limit(_)
+        | MathNode::Classed(AtomKind::Op, _) => Shape::Wrap,
+        MathNode::OpLimits { .. } => Shape::Already,
+        _ => Shape::Ignore,
+    };
+    match shape {
+        Shape::Operator => {
+            if let MathNode::Operator(_, slot) = &mut nucleus {
+                *slot = mode == LimitsMode::Limits;
+            }
+            nucleus
+        }
+        Shape::Wrap => MathNode::OpLimits {
+            mode,
+            base: Box::new(nucleus),
+            sub: None,
+            sup: None,
+        },
+        Shape::Already => {
+            if let MathNode::OpLimits { mode: slot, .. } = &mut nucleus {
+                *slot = mode;
+            }
+            nucleus
+        }
+        Shape::Ignore => nucleus,
     }
 }
 
@@ -1060,6 +1131,16 @@ fn step_cmd(
             phase,
         } => step_xarrow(parser, arrow, under, phase, ready),
         Cmd::Delim { open, phase } => step_delim(parser, open, phase, ready),
+        Cmd::Adjust { kind, phase } => match one_call(phase, ready, true, Kind::arg)? {
+            OneOut::Step(step) => Ok(step),
+            OneOut::Node(body) => Ok(Step::Done(MathNode::Adjust(kind.clone(), Box::new(body)))),
+        },
+        Cmd::Classed { kind, phase } => match one_call(phase, ready, true, Kind::arg)? {
+            OneOut::Step(step) => Ok(step),
+            OneOut::Node(body) => Ok(Step::Done(MathNode::Classed(*kind, Box::new(body)))),
+        },
+        Cmd::Prescript { sup, sub, phase } => step_prescript(sup, sub, phase, ready),
+        Cmd::Sideset(st) => step_sideset(parser, st, ready),
         Cmd::Substack(st) => step_substack(parser, st, ready),
         Cmd::Begin(st) => step_begin(parser, st, ready),
     }
@@ -1166,6 +1247,118 @@ fn step_delim(
             };
             Ok(Step::Done(MathNode::Delimited(open, Box::new(body), close)))
         }
+    }
+}
+
+fn step_prescript(
+    sup: &mut Option<Box<MathNode>>,
+    sub: &mut Option<Box<MathNode>>,
+    phase: &mut u8,
+    ready: &mut Option<MathNode>,
+) -> Result<Step, ParseError> {
+    match *phase {
+        0 => {
+            *phase = 1;
+            Ok(Step::Call(Kind::arg(), true))
+        }
+        1 => {
+            let node = take_node(ready)?;
+            *sup = if is_empty_node(&node) {
+                None
+            } else {
+                Some(Box::new(node))
+            };
+            *phase = 2;
+            Ok(Step::Call(Kind::arg(), true))
+        }
+        2 => {
+            let node = take_node(ready)?;
+            *sub = if is_empty_node(&node) {
+                None
+            } else {
+                Some(Box::new(node))
+            };
+            *phase = 3;
+            Ok(Step::Call(Kind::arg(), true))
+        }
+        _ => Ok(Step::Done(MathNode::Prescript {
+            sup: sup.take(),
+            sub: sub.take(),
+            body: Box::new(take_node(ready)?),
+        })),
+    }
+}
+
+#[inline(never)]
+fn step_sideset(
+    parser: &mut super::Parser,
+    st: &mut SidesetState,
+    ready: &mut Option<MathNode>,
+) -> Result<Step, ParseError> {
+    match st.phase {
+        SidesetPhase::Open => {
+            parser.skip_ws();
+            match parser.bump_raw() {
+                Some(Token::BeginGroup) => {}
+                _ => return Err(ParseError::Malformed("expected '{' after \\sideset".into())),
+            }
+            st.phase = SidesetPhase::Scan;
+            Ok(Step::Again)
+        }
+        SidesetPhase::Scan => {
+            parser.skip_ws();
+            match parser.peek().cloned() {
+                Some(Token::Superscript) => {
+                    parser.bump_raw();
+                    if st.sup.is_some() {
+                        return Err(ParseError::Malformed("double superscript".into()));
+                    }
+                    st.phase = SidesetPhase::WaitSup;
+                    Ok(Step::Call(Kind::arg(), true))
+                }
+                Some(Token::Subscript) => {
+                    parser.bump_raw();
+                    if st.sub.is_some() {
+                        return Err(ParseError::Malformed("double subscript".into()));
+                    }
+                    st.phase = SidesetPhase::WaitSub;
+                    Ok(Step::Call(Kind::arg(), true))
+                }
+                Some(Token::EndGroup) => {
+                    parser.bump_raw();
+                    st.phase = SidesetPhase::Finish;
+                    Ok(Step::Call(Kind::arg(), true))
+                }
+                _ => Err(ParseError::Malformed(
+                    "\\sideset argument holds only ^ and _ scripts".into(),
+                )),
+            }
+        }
+        SidesetPhase::WaitSup => {
+            let node = take_node(ready)?;
+            st.sup = if is_empty_node(&node) {
+                None
+            } else {
+                Some(Box::new(node))
+            };
+            st.phase = SidesetPhase::Scan;
+            Ok(Step::Again)
+        }
+        SidesetPhase::WaitSub => {
+            let node = take_node(ready)?;
+            st.sub = if is_empty_node(&node) {
+                None
+            } else {
+                Some(Box::new(node))
+            };
+            st.phase = SidesetPhase::Scan;
+            Ok(Step::Again)
+        }
+        SidesetPhase::Finish => Ok(Step::Done(MathNode::Sideset {
+            sup: st.sup.take(),
+            sub: st.sub.take(),
+            body: Box::new(take_node(ready)?),
+        })),
     }
 }
 
@@ -1503,10 +1696,10 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "xrightharpoondown" => start_xarrow(parser, "rightharpoondown"),
         "xlongequal" => start_xarrow(parser, "longequal"),
         "text" | "mbox" => Ok(Classified::Node(parser.parse_text(TextStyle::Text)?)),
-        "operatorname" => {
-            // Starred form takes limits above/below, like \lim.
-            let star = matches!(parser.peek_ws(), Some(Token::Char('*')));
-            if star {
+        "operatorname" | "operatornamewithlimits" => {
+            let star = name == "operatornamewithlimits"
+                || matches!(parser.peek_ws(), Some(Token::Char('*')));
+            if star && name == "operatorname" {
                 parser.bump();
             }
             let op = parser.collect_group_text()?;
@@ -1524,6 +1717,118 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
             let d = parse_tex_dim(&spec)?;
             Ok(Classified::Node(MathNode::Space(SpaceKind::Hspace(d))))
         }
+        "thinspace" => Ok(Classified::Node(MathNode::Space(SpaceKind::Thin))),
+        "medspace" => Ok(Classified::Node(MathNode::Space(SpaceKind::Medium))),
+        "thickspace" => Ok(Classified::Node(MathNode::Space(SpaceKind::Thick))),
+        "enspace" => Ok(Classified::Node(MathNode::Space(SpaceKind::Enspace))),
+        "nobreakspace" => Ok(Classified::Node(MathNode::Space(SpaceKind::NoBreakSpace))),
+        "kern" => {
+            let d = parser.collect_kern_dim(false)?;
+            Ok(Classified::Node(MathNode::Space(SpaceKind::Hspace(d))))
+        }
+        "mkern" | "mskip" => {
+            let d = parser.collect_kern_dim(true)?;
+            Ok(Classified::Node(MathNode::Space(SpaceKind::Hspace(d))))
+        }
+        "mspace" => {
+            let spec = parser.collect_group_text()?;
+            let d = parse_tex_dim(&spec)?;
+            Ok(Classified::Node(MathNode::Space(SpaceKind::Hspace(d))))
+        }
+        "vspace" => {
+            if matches!(parser.peek_ws(), Some(Token::Char('*'))) {
+                parser.bump();
+            }
+            let spec = parser.collect_group_text()?;
+            let d = parse_tex_dim(&spec)?;
+            let (h, depth) = if d.cmp(&Dim::zero()) == Some(std::cmp::Ordering::Less) {
+                (Dim::zero(), -d)
+            } else {
+                (d, Dim::zero())
+            };
+            Ok(Classified::Node(MathNode::Strut(h, depth)))
+        }
+        "mathstrut" => Ok(Classified::Node(MathNode::Phantom(
+            PhantomKind::Vertical,
+            Box::new(MathNode::Atom('(', AtomKind::Open)),
+        ))),
+        "smash" => {
+            let kind = if matches!(parser.peek_ws(), Some(Token::Char('['))) {
+                parser.bump();
+                let spec = parser.collect_until_char(']')?;
+                match parser.bump() {
+                    Some(Token::Char(']')) => {}
+                    _ => {
+                        return Err(ParseError::Malformed(
+                            "expected ']' after \\smash option".into(),
+                        ))
+                    }
+                }
+                match spec.trim() {
+                    "t" => AdjustKind::SmashTop,
+                    "b" => AdjustKind::SmashBottom,
+                    "" => AdjustKind::SmashBoth,
+                    other => return Err(ParseError::Unsupported(format!("\\smash[{other}]"))),
+                }
+            } else {
+                AdjustKind::SmashBoth
+            };
+            Ok(Classified::Cmd(Cmd::Adjust {
+                kind,
+                phase: One::Need,
+            }))
+        }
+        "mathclap" | "clap" => adjust(AdjustKind::Clap),
+        "llap" => adjust(AdjustKind::Llap),
+        "rlap" => adjust(AdjustKind::Rlap),
+        "raisebox" => {
+            let raise = parse_tex_dim(&parser.collect_group_text()?)?;
+            let mut height = None;
+            let mut depth = None;
+            for slot in [&mut height, &mut depth] {
+                if matches!(parser.peek_ws(), Some(Token::Char('['))) {
+                    parser.bump();
+                    let spec = parser.collect_until_char(']')?;
+                    match parser.bump() {
+                        Some(Token::Char(']')) => {}
+                        _ => {
+                            return Err(ParseError::Malformed(
+                                "expected ']' after \\raisebox option".into(),
+                            ))
+                        }
+                    }
+                    if !spec.trim().is_empty() {
+                        *slot = Some(parse_tex_dim(&spec)?);
+                    }
+                }
+            }
+            Ok(Classified::Cmd(Cmd::Adjust {
+                kind: AdjustKind::Raise {
+                    raise,
+                    height,
+                    depth,
+                },
+                phase: One::Need,
+            }))
+        }
+        "mathop" => classed(AtomKind::Op),
+        "mathbin" => classed(AtomKind::Bin),
+        "mathrel" => classed(AtomKind::Rel),
+        "mathord" | "mathalpha" => classed(AtomKind::Ord),
+        "mathopen" => classed(AtomKind::Open),
+        "mathclose" => classed(AtomKind::Close),
+        "mathpunct" => classed(AtomKind::Punct),
+        "mathinner" => classed(AtomKind::Inner),
+        "prescript" => Ok(Classified::Cmd(Cmd::Prescript {
+            sup: None,
+            sub: None,
+            phase: 0,
+        })),
+        "sideset" => Ok(Classified::Cmd(Cmd::Sideset(Box::new(SidesetState {
+            sup: None,
+            sub: None,
+            phase: SidesetPhase::Open,
+        })))),
         "phantom" => phantom(PhantomKind::Full),
         "vphantom" => phantom(PhantomKind::Vertical),
         "hphantom" => phantom(PhantomKind::Horizontal),
@@ -1626,6 +1931,10 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
             let key = parser.collect_group_text()?;
             Ok(Classified::Node(MathNode::Ref(key)))
         }
+        "eqref" => {
+            let key = parser.collect_group_text()?;
+            Ok(Classified::Node(MathNode::EqRef(key)))
+        }
         "nonumber" | "notag" => Ok(Classified::Node(MathNode::NoNumber)),
         "hline" => Ok(Classified::Node(MathNode::Hline)),
         "intertext" => {
@@ -1639,7 +1948,7 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
             phase: SubPhase::Open,
         })))),
         "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" | "limits"
-        | "nolimits" => Ok(Classified::Cmd(Cmd::Tail { phase: One::Need })),
+        | "nolimits" | "displaylimits" => Ok(Classified::Cmd(Cmd::Tail { phase: One::Need })),
         "{" | "}" => {
             let (ch, kind) = if name == "{" {
                 ('{', AtomKind::Open)
@@ -1675,6 +1984,20 @@ fn accent(kind: AccentKind) -> Result<Classified, ParseError> {
 fn font(style: TextStyle) -> Result<Classified, ParseError> {
     Ok(Classified::Cmd(Cmd::Font {
         style,
+        phase: One::Need,
+    }))
+}
+
+fn adjust(kind: AdjustKind) -> Result<Classified, ParseError> {
+    Ok(Classified::Cmd(Cmd::Adjust {
+        kind,
+        phase: One::Need,
+    }))
+}
+
+fn classed(kind: AtomKind) -> Result<Classified, ParseError> {
+    Ok(Classified::Cmd(Cmd::Classed {
+        kind,
         phase: One::Need,
     }))
 }

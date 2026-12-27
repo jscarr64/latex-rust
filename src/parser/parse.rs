@@ -627,6 +627,56 @@ impl Parser {
         Ok(s)
     }
 
+    /// A TeX dimension after `\kern` / `\mkern` / `\mskip`: an optional
+    /// sign, digits with an optional point, and a unit, with no braces
+    /// (`\kern-1.2mu`). A braced dimension is also accepted. With
+    /// `mu_only`, the unit must be `mu` (or absent, read as `mu`).
+    fn collect_kern_dim(&mut self, mu_only: bool) -> Result<Dim, ParseError> {
+        self.skip_ws();
+        if matches!(self.peek(), Some(Token::BeginGroup)) {
+            let spec = self.collect_group_text()?;
+            return parse_tex_dim(&spec);
+        }
+        let mut spec = String::new();
+        if matches!(self.peek(), Some(Token::Char('+' | '-'))) {
+            if let Some(Token::Char(c)) = self.bump_raw() {
+                spec.push(c);
+            }
+        }
+        self.skip_ws();
+        let mut has_digit = false;
+        while let Some(Token::Char(c)) = self.peek() {
+            if c.is_ascii_digit() {
+                has_digit = true;
+            } else if *c != '.' {
+                break;
+            }
+            spec.push(*c);
+            self.bump_raw();
+        }
+        if !has_digit {
+            return Err(ParseError::Malformed("expected dimension".into()));
+        }
+        self.skip_ws();
+        let mut unit = String::new();
+        while let Some(Token::Char(c)) = self.peek() {
+            if !c.is_ascii_alphabetic() {
+                break;
+            }
+            unit.push(*c);
+            self.bump_raw();
+        }
+        if mu_only && !unit.is_empty() && unit != "mu" {
+            return Err(ParseError::Unsupported(format!(
+                "dimension unit {unit} (mu required)"
+            )));
+        }
+        if unit.is_empty() && mu_only {
+            unit.push_str("mu");
+        }
+        parse_tex_dim(&format!("{spec}{unit}"))
+    }
+
     fn parse_symbol_or_unknown(&self, name: &str) -> Result<MathNode, ParseError> {
         let canon = alias(name);
         if let Some(e) = lookup(canon).or_else(|| lookup(name)) {
@@ -835,6 +885,8 @@ fn takes_option(name: &str) -> bool {
             | "xrightharpoonup"
             | "xrightharpoondown"
             | "xlongequal"
+            | "smash"
+            | "raisebox"
             | "color"
             | "textcolor"
             | "colorbox"
@@ -1007,6 +1059,8 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
         Integral(IntegralKind),
         Limit,
         Brace(AccentKind),
+        OpLimits,
+        OperatorLimits,
         Other,
     }
     let base = match &nucleus {
@@ -1016,6 +1070,26 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
         MathNode::Limit(None) => Base::Limit,
         MathNode::Accent(_, k @ (AccentKind::Overbrace | AccentKind::Underbrace)) => {
             Base::Brace(*k)
+        }
+        MathNode::OpLimits { .. } => Base::OpLimits,
+        // `\operatorname*{...}` and the `\argmax` family carry the limits
+        // flag on a text operator: their scripts are limits, not side
+        // scripts. The big-glyph operators keep the older shape.
+        MathNode::Operator(name, true)
+            if !matches!(
+                name.as_str(),
+                "coprod"
+                    | "bigcup"
+                    | "bigcap"
+                    | "bigsqcup"
+                    | "bigvee"
+                    | "bigwedge"
+                    | "bigoplus"
+                    | "bigotimes"
+                    | "biguplus"
+            ) =>
+        {
+            Base::OperatorLimits
         }
         _ => Base::Other,
     };
@@ -1045,6 +1119,24 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
                 ),
             }
         }
+        Base::OpLimits => {
+            if let MathNode::OpLimits {
+                sub: slot_sub,
+                sup: slot_sup,
+                ..
+            } = &mut nucleus
+            {
+                *slot_sub = sub.map(Box::new);
+                *slot_sup = sup.map(Box::new);
+            }
+            nucleus
+        }
+        Base::OperatorLimits => MathNode::OpLimits {
+            mode: super::ast::LimitsMode::Limits,
+            base: Box::new(nucleus),
+            sub: sub.map(Box::new),
+            sup: sup.map(Box::new),
+        },
         Base::Other => match (sub, sup) {
             (None, None) => nucleus,
             (Some(s), None) => MathNode::Subscript(Box::new(nucleus), Box::new(s)),

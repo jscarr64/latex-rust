@@ -357,6 +357,10 @@ pub enum SpaceKind {
     ControlSpace,
     /// `\hspace{...}` in em.
     Hspace(Dim),
+    /// `\enspace` (half an em).
+    Enspace,
+    /// `\nobreakspace`.
+    NoBreakSpace,
 }
 
 /// Matrix / alignment environment.
@@ -709,6 +713,77 @@ impl FracStyle {
     }
 }
 
+/// Box adjustment: `\smash`, `\mathclap`, `\raisebox`, size switches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AdjustKind {
+    /// `\smash{...}` — zero height and depth.
+    SmashBoth,
+    /// `\smash[t]{...}` — zero height.
+    SmashTop,
+    /// `\smash[b]{...}` — zero depth.
+    SmashBottom,
+    /// `\mathclap{...}` / `\clap{...}` — zero width, centred.
+    Clap,
+    /// `\llap{...}` — zero width, extending left.
+    Llap,
+    /// `\rlap{...}` — zero width, extending right.
+    Rlap,
+    /// `\raisebox{raise}[height][depth]{...}`; dimensions in em.
+    Raise {
+        /// Baseline raise (positive is up).
+        raise: Dim,
+        /// Declared height, when the optional argument was given.
+        height: Option<Dim>,
+        /// Declared depth, when the optional argument was given.
+        depth: Option<Dim>,
+    },
+    /// A size switch (`\tiny` … `\Huge`) applied to its argument.
+    /// The name is the command; the ratio is relative to the ambient size.
+    Scale {
+        /// Command name (`tiny`, `large`, …).
+        name: String,
+        /// Size ratio relative to the ambient size.
+        ratio: Dim,
+    },
+}
+
+impl AdjustKind {
+    pub(crate) fn gold(&self) -> String {
+        match self {
+            Self::SmashBoth => "smash".into(),
+            Self::SmashTop => "smasht".into(),
+            Self::SmashBottom => "smashb".into(),
+            Self::Clap => "mathclap".into(),
+            Self::Llap => "llap".into(),
+            Self::Rlap => "rlap".into(),
+            Self::Raise { .. } => "raisebox".into(),
+            Self::Scale { name, .. } => name.clone(),
+        }
+    }
+}
+
+/// Where an operator's scripts go: `\limits`, `\displaylimits`, `\nolimits`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitsMode {
+    /// `\limits` — above and below in every style.
+    Limits,
+    /// `\displaylimits` — above and below in display style only.
+    DisplayLimits,
+    /// `\nolimits` — side scripts in every style.
+    NoLimits,
+}
+
+impl LimitsMode {
+    pub(crate) fn gold(self) -> &'static str {
+        match self {
+            Self::Limits => "limits",
+            Self::DisplayLimits => "displaylimits",
+            Self::NoLimits => "nolimits",
+        }
+    }
+}
+
 /// Typed math-mode syntax tree.
 ///
 /// Produced by [`crate::parse()`]. [`MathNode::gold`] is the gold-stable debug form.
@@ -806,6 +881,42 @@ pub enum MathNode {
     Strut(Dim, Dim),
     /// `\phantom` family.
     Phantom(PhantomKind, Box<MathNode>),
+    /// Atom-class wrapper: `\mathop`, `\mathbin`, `\mathrel`, `\mathord`,
+    /// `\mathopen`, `\mathclose`, `\mathpunct`, `\mathinner`, `\mathalpha`.
+    Classed(AtomKind, Box<MathNode>),
+    /// Box adjustment (`\smash`, `\mathclap`, `\raisebox`, size switch).
+    Adjust(AdjustKind, Box<MathNode>),
+    /// `\eqref{key}` — a parenthesised equation reference.
+    EqRef(String),
+    /// `\prescript{sup}{sub}{body}`.
+    Prescript {
+        /// Presuperscript, when given.
+        sup: Option<Box<MathNode>>,
+        /// Presubscript, when given.
+        sub: Option<Box<MathNode>>,
+        /// The body the prescripts attach to.
+        body: Box<MathNode>,
+    },
+    /// `\sideset{sup-sub}{body}` — prescripts on a large operator.
+    Sideset {
+        /// Presuperscript, when given.
+        sup: Option<Box<MathNode>>,
+        /// Presubscript, when given.
+        sub: Option<Box<MathNode>>,
+        /// The operator the prescripts attach to.
+        body: Box<MathNode>,
+    },
+    /// An operator with an explicit limits mode and its scripts.
+    OpLimits {
+        /// `\limits` / `\displaylimits` / `\nolimits`.
+        mode: LimitsMode,
+        /// The operator nucleus.
+        base: Box<MathNode>,
+        /// Lower script, when given.
+        sub: Option<Box<MathNode>>,
+        /// Upper script, when given.
+        sup: Option<Box<MathNode>>,
+    },
 }
 
 impl Clone for MathNode {
@@ -883,7 +994,19 @@ impl MathNode {
             | Self::Color(_, body)
             | Self::TextColor(_, body)
             | Self::ColorBox(_, body)
-            | Self::Phantom(_, body) => push_box(out, body),
+            | Self::Phantom(_, body)
+            | Self::Classed(_, body)
+            | Self::Adjust(_, body) => push_box(out, body),
+            Self::Prescript { sup, sub, body } | Self::Sideset { sup, sub, body } => {
+                push_opt(out, sup);
+                push_opt(out, sub);
+                push_box(out, body);
+            }
+            Self::OpLimits { base, sub, sup, .. } => {
+                push_box(out, base);
+                push_opt(out, sub);
+                push_opt(out, sup);
+            }
             Self::FColorBox(_, _, body) => push_box(out, body),
             Self::Atom(_, _)
             | Self::SizedDelim(_, _, _)
@@ -895,6 +1018,7 @@ impl MathNode {
             | Self::Space(_)
             | Self::Operator(_, _)
             | Self::Symbol(_)
+            | Self::EqRef(_)
             | Self::Strut(_, _) => {}
         }
     }
@@ -957,6 +1081,16 @@ enum Finish {
     Accent(AccentKind),
     Wrap(WrapKind),
     Intertext,
+    Prescript {
+        side: bool,
+        has_sup: bool,
+        has_sub: bool,
+    },
+    OpLimits {
+        mode: LimitsMode,
+        has_sub: bool,
+        has_sup: bool,
+    },
 }
 
 enum PairKind {
@@ -983,6 +1117,8 @@ enum WrapKind {
     ColorBox(Color),
     FColorBox(Color, Color),
     Phantom(PhantomKind),
+    Classed(AtomKind),
+    Adjust(AdjustKind),
 }
 
 enum RowPlan {
@@ -1028,6 +1164,7 @@ fn schedule_clone<'a>(
             done.push(MathNode::SizedDelim(delim.clone(), *size, *kind));
         }
         MathNode::Ref(key) => done.push(MathNode::Ref(key.clone())),
+        MathNode::EqRef(key) => done.push(MathNode::EqRef(key.clone())),
         MathNode::Label(key) => done.push(MathNode::Label(key.clone())),
         MathNode::NoNumber => done.push(MathNode::NoNumber),
         MathNode::Hline => done.push(MathNode::Hline),
@@ -1164,6 +1301,62 @@ fn schedule_clone<'a>(
             tasks.push(CloneTask::Finish(Finish::Intertext));
             tasks.push(CloneTask::Node(body));
         }
+        MathNode::Classed(kind, body) => {
+            tasks.push(CloneTask::Finish(Finish::Wrap(WrapKind::Classed(*kind))));
+            tasks.push(CloneTask::Node(body));
+        }
+        MathNode::Adjust(kind, body) => {
+            tasks.push(CloneTask::Finish(Finish::Wrap(WrapKind::Adjust(
+                kind.clone(),
+            ))));
+            tasks.push(CloneTask::Node(body));
+        }
+        MathNode::Prescript { sup, sub, body } => {
+            schedule_prescript(false, sup, sub, body, tasks);
+        }
+        MathNode::Sideset { sup, sub, body } => {
+            schedule_prescript(true, sup, sub, body, tasks);
+        }
+        MathNode::OpLimits {
+            mode,
+            base,
+            sub,
+            sup,
+        } => {
+            tasks.push(CloneTask::Finish(Finish::OpLimits {
+                mode: *mode,
+                has_sub: sub.is_some(),
+                has_sup: sup.is_some(),
+            }));
+            if let Some(sup) = sup {
+                tasks.push(CloneTask::Node(sup));
+            }
+            if let Some(sub) = sub {
+                tasks.push(CloneTask::Node(sub));
+            }
+            tasks.push(CloneTask::Node(base));
+        }
+    }
+}
+
+fn schedule_prescript<'a>(
+    side: bool,
+    sup: &'a Option<Box<MathNode>>,
+    sub: &'a Option<Box<MathNode>>,
+    body: &'a MathNode,
+    tasks: &mut Vec<CloneTask<'a>>,
+) {
+    tasks.push(CloneTask::Finish(Finish::Prescript {
+        side,
+        has_sup: sup.is_some(),
+        has_sub: sub.is_some(),
+    }));
+    tasks.push(CloneTask::Node(body));
+    if let Some(sub) = sub {
+        tasks.push(CloneTask::Node(sub));
+    }
+    if let Some(sup) = sup {
+        tasks.push(CloneTask::Node(sup));
     }
 }
 
@@ -1336,11 +1529,58 @@ fn finish_clone(finish: Finish, done: &mut Vec<MathNode>) {
                 WrapKind::ColorBox(color) => MathNode::ColorBox(color, body),
                 WrapKind::FColorBox(border, fill) => MathNode::FColorBox(border, fill, body),
                 WrapKind::Phantom(phantom) => MathNode::Phantom(phantom, body),
+                WrapKind::Classed(kind) => MathNode::Classed(kind, body),
+                WrapKind::Adjust(kind) => MathNode::Adjust(kind, body),
             });
         }
         Finish::Intertext => {
             let body = Box::new(pop_node(done));
             done.push(MathNode::Intertext(body));
+        }
+        Finish::Prescript {
+            side,
+            has_sup,
+            has_sub,
+        } => {
+            let body = Box::new(pop_node(done));
+            let sub = if has_sub {
+                Some(Box::new(pop_node(done)))
+            } else {
+                None
+            };
+            let sup = if has_sup {
+                Some(Box::new(pop_node(done)))
+            } else {
+                None
+            };
+            done.push(if side {
+                MathNode::Sideset { sup, sub, body }
+            } else {
+                MathNode::Prescript { sup, sub, body }
+            });
+        }
+        Finish::OpLimits {
+            mode,
+            has_sub,
+            has_sup,
+        } => {
+            let sup = if has_sup {
+                Some(Box::new(pop_node(done)))
+            } else {
+                None
+            };
+            let sub = if has_sub {
+                Some(Box::new(pop_node(done)))
+            } else {
+                None
+            };
+            let base = Box::new(pop_node(done));
+            done.push(MathNode::OpLimits {
+                mode,
+                base,
+                sub,
+                sup,
+            });
         }
         Finish::Matrix { style, cols, rows } => {
             let n = matrix_child_count(&rows);
@@ -1746,6 +1986,8 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
         MathNode::Space(SpaceKind::Hspace(d)) => {
             gold_text(buf, format!("(space hspace {})", dim_gold(d)));
         }
+        MathNode::Space(SpaceKind::Enspace) => gold_text(buf, "(space enspace)"),
+        MathNode::Space(SpaceKind::NoBreakSpace) => gold_text(buf, "(space nobreakspace)"),
         MathNode::Operator(name, false) => gold_text(buf, format!("(op {name})")),
         MathNode::Operator(name, true) => gold_text(buf, format!("(op {name} limits)")),
         MathNode::Symbol(name) => gold_text(buf, format!("(symbol {name})")),
@@ -1778,6 +2020,49 @@ fn gold_expand<'a>(node: &'a MathNode, buf: &mut Vec<GoldOp<'a>>) {
         MathNode::Phantom(k, b) => {
             gold_text(buf, format!("({} ", k.gold()));
             gold_node(buf, b);
+            gold_text(buf, ")");
+        }
+        MathNode::Classed(kind, b) => {
+            gold_text(buf, format!("(classed {} ", kind.gold()));
+            gold_node(buf, b);
+            gold_text(buf, ")");
+        }
+        MathNode::Adjust(kind, b) => {
+            gold_text(buf, format!("(adjust {} ", kind.gold()));
+            gold_node(buf, b);
+            gold_text(buf, ")");
+        }
+        MathNode::EqRef(k) => gold_text(buf, format!("(eqref {k})")),
+        MathNode::Prescript { sup, sub, body } => {
+            gold_text(buf, "(prescript ");
+            gold_opt(buf, sup);
+            gold_text(buf, " ");
+            gold_opt(buf, sub);
+            gold_text(buf, " ");
+            gold_node(buf, body);
+            gold_text(buf, ")");
+        }
+        MathNode::Sideset { sup, sub, body } => {
+            gold_text(buf, "(sideset ");
+            gold_opt(buf, sup);
+            gold_text(buf, " ");
+            gold_opt(buf, sub);
+            gold_text(buf, " ");
+            gold_node(buf, body);
+            gold_text(buf, ")");
+        }
+        MathNode::OpLimits {
+            mode,
+            base,
+            sub,
+            sup,
+        } => {
+            gold_text(buf, format!("(oplimits {} ", mode.gold()));
+            gold_node(buf, base);
+            gold_text(buf, " ");
+            gold_opt(buf, sub);
+            gold_text(buf, " ");
+            gold_opt(buf, sup);
             gold_text(buf, ")");
         }
     }
@@ -2091,6 +2376,127 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
         MathNode::Strut(height, depth) => write_strut(out, height, depth),
         MathNode::Phantom(kind, body) => {
             write_cmd(out, kind.gold());
+            write_arg(out, body);
+        }
+        MathNode::Classed(kind, body) => {
+            write_cmd(out, classed_cmd(*kind));
+            write_arg(out, body);
+        }
+        MathNode::Adjust(kind, body) => write_adjust(out, kind, body),
+        MathNode::EqRef(key) => write_braced_text(out, "eqref", key),
+        MathNode::Prescript { sup, sub, body } => {
+            write_cmd(out, "prescript");
+            write_opt_arg(out, sup.as_deref());
+            write_opt_arg(out, sub.as_deref());
+            write_arg(out, body);
+        }
+        MathNode::Sideset { sup, sub, body } => {
+            write_cmd(out, "sideset");
+            out.push('{');
+            if let Some(sup) = sup {
+                out.push('^');
+                write_arg(out, sup);
+            }
+            if let Some(sub) = sub {
+                out.push('_');
+                write_arg(out, sub);
+            }
+            out.push('}');
+            write_arg(out, body);
+        }
+        MathNode::OpLimits {
+            mode,
+            base,
+            sub,
+            sup,
+        } => {
+            out.node(base);
+            write_cmd(out, mode.gold());
+            if let Some(sub) = sub {
+                out.push('_');
+                write_script_arg(out, sub);
+            }
+            if let Some(sup) = sup {
+                out.push('^');
+                write_script_arg(out, sup);
+            }
+        }
+    }
+}
+
+fn classed_cmd(kind: AtomKind) -> &'static str {
+    match kind {
+        AtomKind::Ord => "mathord",
+        AtomKind::Op => "mathop",
+        AtomKind::Bin => "mathbin",
+        AtomKind::Rel => "mathrel",
+        AtomKind::Open => "mathopen",
+        AtomKind::Close => "mathclose",
+        AtomKind::Punct => "mathpunct",
+        AtomKind::Inner => "mathinner",
+    }
+}
+
+fn write_opt_arg<'a>(out: &mut LatexBuf<'a>, node: Option<&'a MathNode>) {
+    match node {
+        Some(node) => write_arg(out, node),
+        None => out.push_str("{}"),
+    }
+}
+
+fn write_adjust<'a>(out: &mut LatexBuf<'a>, kind: &AdjustKind, body: &'a MathNode) {
+    match kind {
+        AdjustKind::SmashBoth => {
+            write_cmd(out, "smash");
+            write_arg_after_option(out, body);
+        }
+        AdjustKind::SmashTop => {
+            write_cmd(out, "smash");
+            out.push_str("[t]");
+            write_arg_after_option(out, body);
+        }
+        AdjustKind::SmashBottom => {
+            write_cmd(out, "smash");
+            out.push_str("[b]");
+            write_arg_after_option(out, body);
+        }
+        AdjustKind::Clap => {
+            write_cmd(out, "mathclap");
+            write_arg(out, body);
+        }
+        AdjustKind::Llap => {
+            write_cmd(out, "llap");
+            write_arg(out, body);
+        }
+        AdjustKind::Rlap => {
+            write_cmd(out, "rlap");
+            write_arg(out, body);
+        }
+        AdjustKind::Raise {
+            raise,
+            height,
+            depth,
+        } => {
+            write_cmd(out, "raisebox");
+            out.push('{');
+            out.push_str(&raise.to_tex_string());
+            out.push('}');
+            if height.is_some() || depth.is_some() {
+                out.push('[');
+                if let Some(height) = height {
+                    out.push_str(&height.to_tex_string());
+                }
+                out.push(']');
+            }
+            if let Some(depth) = depth {
+                out.push('[');
+                out.push_str(&depth.to_tex_string());
+                out.push(']');
+            }
+            write_arg_after_option(out, body);
+        }
+        AdjustKind::Scale { name, .. } => {
+            write_cmd(out, name);
             write_arg(out, body);
         }
     }
@@ -2436,6 +2842,7 @@ fn bare_arg(node: &MathNode) -> bool {
             | MathNode::Label(_)
             | MathNode::NoNumber
             | MathNode::Hline
+            | MathNode::OpLimits { .. }
             | MathNode::Intertext(_) => false,
             MathNode::Operator(name, limits) => match operator_limits(name) {
                 Some(default) => default == *limits,
@@ -2778,6 +3185,8 @@ fn write_space(out: &mut LatexBuf<'_>, kind: &SpaceKind) {
             out.push_str(&dim.to_tex_string());
             out.push('}');
         }
+        SpaceKind::Enspace => write_cmd(out, "enspace"),
+        SpaceKind::NoBreakSpace => write_cmd(out, "nobreakspace"),
     }
 }
 

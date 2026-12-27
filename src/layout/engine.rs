@@ -18,8 +18,9 @@ use crate::layout::style::MathStyle;
 use crate::layout::{BoxContent, MathBox};
 use crate::parser::DEFAULT_MAX_NESTING_DEPTH;
 use crate::parser::{
-    AccentKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, FracStyle, IntegralKind, MathNode,
-    MatrixStyle, PhantomKind, SpaceKind, TextItem, TextRun, TextStyle,
+    AccentKind, AdjustKind, AtomKind, ColSpec, DelimSize, Delimiter, EnvRow, FracStyle,
+    IntegralKind, LimitsMode, MathNode, MatrixStyle, PhantomKind, SpaceKind, TextItem, TextRun,
+    TextStyle,
 };
 use crate::style_map::styled_char;
 use crate::symbols::lookup;
@@ -534,6 +535,190 @@ impl Engine<'_> {
                     ),
                 })
             }
+            MathNode::Classed(kind, _body) => {
+                let inner = self.take_item()?;
+                Ok(Item {
+                    class: Some(*kind),
+                    bx: inner.bx,
+                })
+            }
+            MathNode::Adjust(kind, body) => {
+                let inner = self.take_item()?;
+                Ok(Item {
+                    class: class_of(body).or(inner.class),
+                    bx: self.adjust_box(kind, inner.bx, style),
+                })
+            }
+            MathNode::EqRef(key) => {
+                let inner = self.reference(key, style)?;
+                let open = self.glyph('(', style)?;
+                let close = self.glyph(')', style)?;
+                Ok(Item {
+                    class: Some(AtomKind::Ord),
+                    bx: MathBox::hpack(vec![open, inner.bx, close]),
+                })
+            }
+            MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+                self.prescript(sup.as_deref(), sub.as_deref(), body, style)
+            }
+            MathNode::OpLimits {
+                mode,
+                base,
+                sub,
+                sup,
+            } => self.op_limits(*mode, base, sub.as_deref(), sup.as_deref(), style),
+        }
+    }
+
+    fn adjust_box(&self, kind: &AdjustKind, mut bx: MathBox, style: MathStyle) -> MathBox {
+        match kind {
+            AdjustKind::SmashBoth => {
+                bx.height = Dim::zero();
+                bx.depth = Dim::zero();
+                bx
+            }
+            AdjustKind::SmashTop => {
+                bx.height = Dim::zero();
+                bx
+            }
+            AdjustKind::SmashBottom => {
+                bx.depth = Dim::zero();
+                bx
+            }
+            AdjustKind::Clap | AdjustKind::Llap | AdjustKind::Rlap => {
+                let width = bx.width.clone();
+                let height = bx.height.clone();
+                let depth = bx.depth.clone();
+                let x = match kind {
+                    AdjustKind::Clap => -(&width / &Dim::from_i64(2)),
+                    AdjustKind::Llap => -width,
+                    _ => Dim::zero(),
+                };
+                MathBox {
+                    width: Dim::zero(),
+                    height,
+                    depth,
+                    italic: Dim::zero(),
+                    shift: Dim::zero(),
+                    content: BoxContent::Overlap(vec![shift_x(bx, x)]),
+                }
+            }
+            AdjustKind::Raise {
+                raise,
+                height,
+                depth,
+            } => {
+                let s = self.params.scale(style);
+                let raise = raise * &s;
+                let new_height = match height {
+                    Some(h) => h * &s,
+                    None => &bx.height + &raise,
+                };
+                let new_depth = match depth {
+                    Some(d) => d * &s,
+                    None => &bx.depth - &raise,
+                };
+                let width = bx.width.clone();
+                MathBox {
+                    width,
+                    height: new_height,
+                    depth: new_depth,
+                    italic: Dim::zero(),
+                    shift: Dim::zero(),
+                    content: BoxContent::Overlap(vec![bx.with_shift(raise)]),
+                }
+            }
+            AdjustKind::Scale { ratio, .. } => {
+                scale_box(&mut bx, ratio);
+                bx
+            }
+        }
+    }
+
+    fn prescript(
+        &self,
+        sup: Option<&MathNode>,
+        sub: Option<&MathNode>,
+        body: &MathNode,
+        style: MathStyle,
+    ) -> Result<Item, Error> {
+        let sup_b = match sup {
+            Some(_) => Some(self.take_box()?),
+            None => None,
+        };
+        let sub_b = match sub {
+            Some(_) => Some(self.take_box()?),
+            None => None,
+        };
+        let body_b = self.take_box()?;
+        let s = self.params.scale(style);
+        let pre = sup_b
+            .as_ref()
+            .map_or(Dim::zero(), |b| b.width.clone())
+            .max(&sub_b.as_ref().map_or(Dim::zero(), |b| b.width.clone()));
+        let sup_shift = if style.is_cramped() {
+            &self.params.superscript_shift_up_cramped * &s
+        } else {
+            &self.params.superscript_shift_up * &s
+        };
+        let sub_shift = &self.params.subscript_shift_down * &s;
+        let mut height = body_b.height.clone();
+        let mut depth = body_b.depth.clone();
+        let mut kids = Vec::new();
+        if let Some(b) = sup_b {
+            height = height.max(&(&b.height + &sup_shift));
+            let x = &pre - &b.width;
+            kids.push(shift_x(b, x).with_shift(sup_shift));
+        }
+        if let Some(b) = sub_b {
+            depth = depth.max(&(&b.depth + &sub_shift));
+            let x = &pre - &b.width;
+            kids.push(shift_x(b, x).with_shift(-sub_shift));
+        }
+        let width = &pre + &body_b.width;
+        kids.push(shift_x(body_b, pre));
+        Ok(Item {
+            class: class_of(body),
+            bx: MathBox {
+                width,
+                height,
+                depth,
+                italic: Dim::zero(),
+                shift: Dim::zero(),
+                content: BoxContent::Overlap(kids),
+            },
+        })
+    }
+
+    fn op_limits(
+        &self,
+        mode: LimitsMode,
+        base: &MathNode,
+        sub: Option<&MathNode>,
+        sup: Option<&MathNode>,
+        style: MathStyle,
+    ) -> Result<Item, Error> {
+        let base_it = self.take_item()?;
+        let as_limits = match mode {
+            LimitsMode::Limits => true,
+            LimitsMode::DisplayLimits => style.is_display(),
+            LimitsMode::NoLimits => false,
+        };
+        if as_limits {
+            let over_b = match sup {
+                Some(_) => Some(self.take_box()?),
+                None => None,
+            };
+            let under_b = match sub {
+                Some(_) => Some(self.take_box()?),
+                None => None,
+            };
+            let mut item = self.limits_around(base_it.bx, over_b, under_b, style);
+            item.class = Some(AtomKind::Op);
+            Ok(item)
+        } else {
+            let class = class_of(base).or(base_it.class);
+            self.attach_scripts_to_box(base_it.bx, class, sub, sup, style, false)
         }
     }
 
@@ -593,6 +778,8 @@ impl Engine<'_> {
             SpaceKind::Qquad => self.params.em(style) * Dim::from_i64(2),
             SpaceKind::ControlSpace => self.params.em(style) / Dim::from_i64(3),
             SpaceKind::Hspace(d) => d * &self.params.scale(style),
+            SpaceKind::Enspace => self.params.em(style) / Dim::from_i64(2),
+            SpaceKind::NoBreakSpace => self.params.em(style) / Dim::from_i64(3),
         }
     }
 
@@ -3128,6 +3315,49 @@ fn align_in(inner: MathBox, width: &Dim, align: ColSpec) -> MathBox {
     }
 }
 
+/// Multiply every dimension in a box tree by `ratio`, glyph scales
+/// included, so a size switch draws smaller rather than only claiming to.
+fn scale_box(root: &mut MathBox, ratio: &Dim) {
+    let mut stack = vec![root];
+    while let Some(bx) = stack.pop() {
+        bx.width = &bx.width * ratio;
+        bx.height = &bx.height * ratio;
+        bx.depth = &bx.depth * ratio;
+        bx.italic = &bx.italic * ratio;
+        bx.shift = &bx.shift * ratio;
+        match &mut bx.content {
+            BoxContent::Empty | BoxContent::Rule => {}
+            BoxContent::Glyph { scale, .. } => *scale = &*scale * ratio,
+            BoxContent::Kern(w) => *w = &*w * ratio,
+            BoxContent::HList(v) | BoxContent::VList(v) | BoxContent::Overlap(v) => {
+                stack.extend(v.iter_mut());
+            }
+            BoxContent::Color(_, inner) | BoxContent::BackColor(_, inner) => {
+                stack.push(inner);
+            }
+            BoxContent::Line {
+                x1,
+                y1,
+                x2,
+                y2,
+                thickness,
+            } => {
+                *x1 = &*x1 * ratio;
+                *y1 = &*y1 * ratio;
+                *x2 = &*x2 * ratio;
+                *y2 = &*y2 * ratio;
+                *thickness = &*thickness * ratio;
+            }
+            BoxContent::Frame {
+                thickness, inner, ..
+            } => {
+                *thickness = &*thickness * ratio;
+                stack.push(inner);
+            }
+        }
+    }
+}
+
 fn color_wrap(c: Color, inner: MathBox) -> MathBox {
     MathBox {
         width: inner.width.clone(),
@@ -3510,8 +3740,15 @@ fn class_of(n: &MathNode) -> Option<AtomKind> {
             | MathNode::TextColor(_, b)
             | MathNode::ColorBox(_, b)
             | MathNode::FColorBox(_, _, b)
+            | MathNode::Adjust(_, b)
+            | MathNode::Prescript { body: b, .. }
+            | MathNode::Sideset { body: b, .. }
             | MathNode::Phantom(_, b) => n = b,
-            MathNode::Text(_, _) | MathNode::Ref(_) => return Some(AtomKind::Ord),
+            MathNode::Classed(kind, _) => return Some(*kind),
+            MathNode::OpLimits { .. } => return Some(AtomKind::Op),
+            MathNode::Text(_, _) | MathNode::Ref(_) | MathNode::EqRef(_) => {
+                return Some(AtomKind::Ord)
+            }
             MathNode::Row(v) if v.len() == 1 => n = &v[0],
             MathNode::Row(_) => return Some(AtomKind::Ord),
             MathNode::Space(_)

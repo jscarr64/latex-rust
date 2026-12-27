@@ -214,9 +214,29 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
         | MathNode::TextColor(_, body)
         | MathNode::ColorBox(_, body)
         | MathNode::Phantom(_, body)
+        | MathNode::Classed(_, body)
+        | MathNode::Adjust(_, body)
         | MathNode::Intertext(body)
         | MathNode::Tag { body, .. }
         | MathNode::FColorBox(_, _, body) => stack.push(Collect::Node(body)),
+        MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+            stack.push(Collect::Node(body));
+            if let Some(sub) = sub {
+                stack.push(Collect::Node(sub));
+            }
+            if let Some(sup) = sup {
+                stack.push(Collect::Node(sup));
+            }
+        }
+        MathNode::OpLimits { base, sub, sup, .. } => {
+            if let Some(sup) = sup {
+                stack.push(Collect::Node(sup));
+            }
+            if let Some(sub) = sub {
+                stack.push(Collect::Node(sub));
+            }
+            stack.push(Collect::Node(base));
+        }
         MathNode::Sum(lo, hi) | MathNode::Product(lo, hi) | MathNode::Integral(_, lo, hi) => {
             if let Some(hi) = hi {
                 stack.push(Collect::Node(hi));
@@ -247,6 +267,7 @@ fn push_collect<'a>(node: &'a MathNode, stack: &mut Vec<Collect<'a>>) {
         | MathNode::Symbol(_)
         | MathNode::Strut(_, _)
         | MathNode::Ref(_)
+        | MathNode::EqRef(_)
         | MathNode::Label(_)
         | MathNode::NoNumber
         | MathNode::Hline => {}

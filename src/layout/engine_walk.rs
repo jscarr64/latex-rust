@@ -403,7 +403,29 @@ impl Engine<'_> {
             | MathNode::Color(_, body)
             | MathNode::TextColor(_, body)
             | MathNode::ColorBox(_, body)
+            | MathNode::Classed(_, body)
+            | MathNode::Adjust(_, body)
             | MathNode::FColorBox(_, _, body) => jobs.push(tree(body, style)),
+            MathNode::Prescript { sup, sub, body } | MathNode::Sideset { sup, sub, body } => {
+                let script = style.into_script();
+                if let Some(sup) = sup {
+                    jobs.push(tree(sup, script.cramp()));
+                }
+                if let Some(sub) = sub {
+                    jobs.push(tree(sub, script));
+                }
+                jobs.push(tree(body, style));
+            }
+            MathNode::OpLimits { base, sub, sup, .. } => {
+                jobs.push(tree(base, style));
+                let script = style.into_script();
+                if let Some(sup) = sup {
+                    jobs.push(tree(sup, script.cramp()));
+                }
+                if let Some(sub) = sub {
+                    jobs.push(tree(sub, script));
+                }
+            }
             MathNode::Intertext(body) | MathNode::Tag { body, .. } => {
                 jobs.push(tree(body, MathStyle::Text));
             }
@@ -466,6 +488,7 @@ impl Engine<'_> {
             | MathNode::Strut(_, _)
             | MathNode::Operator(_, _)
             | MathNode::Ref(_)
+            | MathNode::EqRef(_)
             | MathNode::Label(_)
             | MathNode::NoNumber
             | MathNode::Hline => {}

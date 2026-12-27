@@ -2,7 +2,10 @@
 //! fonts, atom wrappers, operators, colon relations, delimiter aliases.
 //! Every input must parse, lay out, render, and round-trip to the same tree.
 
-use latex_rust::{latex_to_svg, layout, parse, MathFont, MathStyle, SvgOptions};
+use latex_rust::{
+    latex_to_svg, layout, layout_with_numbering, parse, MathFont, MathStyle, NumberingState,
+    SvgOptions,
+};
 
 fn check(input: &str) {
     let ast = parse(input).unwrap_or_else(|e| panic!("parse {input}: {e}"));
@@ -97,4 +100,99 @@ fn accent_geometry() {
             "{cmd} height {hh} not above x height {h}"
         );
     }
+}
+
+#[test]
+fn layout_and_spacing() {
+    for input in [
+        r"\smash{x^2}",
+        r"\smash[t]{x^2}",
+        r"\smash[b]{x_2}",
+        r"a\mathclap{xyz}b",
+        r"a\clap{xyz}b",
+        r"a\llap{xyz}b",
+        r"a\rlap{xyz}b",
+        r"\raisebox{0.5em}{x}",
+        r"\raisebox{-2pt}[1em][0.2em]{x}",
+        r"a\kern1em b",
+        r"a\kern-2pt b",
+        r"a\mkern-1.2mu b",
+        r"a\mskip5mu b",
+        r"a\mspace{5mu}b",
+        r"a\thinspace b",
+        r"a\medspace b",
+        r"a\thickspace b",
+        r"a\enspace b",
+        r"a\nobreakspace b",
+        r"x\vspace{1em}y",
+        r"x\mathstrut y",
+    ] {
+        check(input);
+    }
+    // smash zeroes the declared extent; clap/llap/rlap zero the width
+    let font = MathFont::stix_two_math().unwrap();
+    let dims = |s: &str| layout(&parse(s).unwrap(), &font, MathStyle::Text).unwrap();
+    assert!(dims(r"\smash{x^2}").height.is_zero());
+    assert!(dims(r"\smash[t]{x^2}").height.is_zero());
+    assert!(dims(r"\smash[b]{x_2}").depth.is_zero());
+    assert!(dims(r"\mathclap{xyz}").width.is_zero());
+    assert!(dims(r"\llap{xyz}").width.is_zero());
+    assert!(dims(r"\rlap{xyz}").width.is_zero());
+    // kern really moves the following atom
+    assert!(width(r"a\kern1em b")
+        .cmp(&width("ab"))
+        .is_some_and(|o| o == std::cmp::Ordering::Greater));
+    assert!(width(r"a\kern-0.2em b")
+        .cmp(&width("ab"))
+        .is_some_and(|o| o == std::cmp::Ordering::Less));
+    // raisebox lifts the height
+    assert!(dims(r"\raisebox{0.5em}{x}")
+        .height
+        .cmp(&dims("x").height)
+        .is_some_and(|o| o == std::cmp::Ordering::Greater));
+}
+
+#[test]
+fn atom_wrappers_and_scripts() {
+    for input in [
+        r"a\mathop{f}b",
+        r"a\mathbin{\oplus}b",
+        r"a\mathrel{R}b",
+        r"a\mathord{+}b",
+        r"\mathopen{(}x\mathclose{)}",
+        r"a\mathpunct{,}b",
+        r"a\mathinner{\frac{1}{2}}b",
+        r"a\mathalpha{x}b",
+        r"\operatorname*{argmax}_{x}",
+        r"\operatorname{rank}_{x}",
+        r"\sum\displaylimits_{i=1}^n",
+        r"\sum\nolimits_{i=1}^n",
+        r"\max\displaylimits_{x}",
+        r"\sideset{^1_2}{\sum}_{a}^{b}",
+        r"\sideset{_a^b}{\prod}",
+        r"\prescript{14}{6}{\mathrm{C}}",
+        r"\prescript{}{6}{\mathrm{C}}",
+    ] {
+        check(input);
+    }
+    // displaylimits: limits under in display, side scripts in text
+    let font = MathFont::stix_two_math().unwrap();
+    let ast = parse(r"\max\displaylimits_{x}").unwrap();
+    let text = layout(&ast, &font, MathStyle::Text).unwrap();
+    let display = layout(&ast, &font, MathStyle::Display).unwrap();
+    assert!(
+        display
+            .depth
+            .cmp(&text.depth)
+            .is_some_and(|o| o == std::cmp::Ordering::Greater),
+        "displaylimits depth {} vs text {}",
+        display.depth,
+        text.depth
+    );
+    // eqref needs a bound label, like ref
+    assert!(parse(r"\eqref{eq:1}").is_ok());
+    assert!(layout(&parse(r"\eqref{eq:1}").unwrap(), &font, MathStyle::Text).is_err());
+    let ast = parse(r"\eqref{e}\begin{equation}\label{e}x\end{equation}").unwrap();
+    let mut st = NumberingState::default();
+    assert!(layout_with_numbering(&ast, &font, MathStyle::Text, &mut st).is_ok());
 }
