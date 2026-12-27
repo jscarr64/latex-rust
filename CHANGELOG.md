@@ -1,9 +1,9 @@
 # Changelog
 
-## [Unreleased] — next release 4.0.0
+## [4.0.0] — 2026-12-27
 
 Major bump ruled 2026-12-27: `FracStyle` loses `Copy` and five public
-enums gain variants (below). Version in `Cargo.toml` is not bumped yet.
+enums gain variants (below).
 
 ### Added
 
