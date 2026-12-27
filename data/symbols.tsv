@@ -498,3 +498,10 @@ _	General	Symbol	\_	Underscore
 [ ]⏝	Accents & Vectors	Modifier	\underparen{}	Under parenthesis accent
 [ ]⎴	Accents & Vectors	Modifier	\overbracket{}	Over bracket accent
 [ ]⎵	Accents & Vectors	Modifier	\underbracket{}	Under bracket accent
+≔	Relations & Logic	Symbol	\coloneq	Colon equals (definition)
+≔	Relations & Logic	Symbol	\coloneqq	Colon equals (definition, legacy name)
+≕	Relations & Logic	Symbol	\eqcolon	Equals colon
+≕	Relations & Logic	Symbol	\eqqcolon	Equals colon (legacy name)
+⩴	Relations & Logic	Symbol	\Coloneq	Double colon equals
+⩴	Relations & Logic	Symbol	\Coloneqq	Double colon equals (legacy name)
+∷	Relations & Logic	Symbol	\dblcolon	Double colon (proportion)

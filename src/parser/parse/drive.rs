@@ -1813,6 +1813,53 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "xrightharpoonup" => start_xarrow(parser, "rightharpoonup"),
         "xrightharpoondown" => start_xarrow(parser, "rightharpoondown"),
         "xlongequal" => start_xarrow(parser, "longequal"),
+        "colonapprox" | "Colonapprox" | "colonsim" | "Colonsim" | "approxcolon" | "Approxcolon"
+        | "simcolon" | "Simcolon" | "colondash" | "Colondash" | "dashcolon" | "Dashcolon"
+        | "Eqcolon" | "Eqqcolon" => {
+            // mathtools colon relations with no single Unicode glyph:
+            // the two parts kerned together as one relation.
+            #[derive(Clone, Copy)]
+            enum Part {
+                Colon,
+                DblColon,
+                Approx,
+                Sim,
+                Dash,
+                Eq,
+            }
+            use Part::*;
+            let (a, b) = match name {
+                "colonapprox" => (Colon, Approx),
+                "Colonapprox" => (DblColon, Approx),
+                "colonsim" => (Colon, Sim),
+                "Colonsim" => (DblColon, Sim),
+                "approxcolon" => (Approx, Colon),
+                "Approxcolon" => (Approx, DblColon),
+                "simcolon" => (Sim, Colon),
+                "Simcolon" => (Sim, DblColon),
+                "colondash" => (Colon, Dash),
+                "Colondash" => (DblColon, Dash),
+                "dashcolon" => (Dash, Colon),
+                "Dashcolon" => (Dash, DblColon),
+                _ => (Eq, DblColon),
+            };
+            let part = |p: Part| match p {
+                Colon => MathNode::Symbol("colon".into()),
+                DblColon => MathNode::Symbol("dblcolon".into()),
+                Approx => MathNode::Symbol("approx".into()),
+                Sim => MathNode::Symbol("sim".into()),
+                Dash => MathNode::Atom('-', AtomKind::Bin),
+                Eq => MathNode::Atom('=', AtomKind::Rel),
+            };
+            Ok(Classified::Node(MathNode::Classed(
+                AtomKind::Rel,
+                Box::new(MathNode::Row(vec![
+                    part(a),
+                    MathNode::Space(SpaceKind::Hspace(Dim::ratio(-1, 10))),
+                    part(b),
+                ])),
+            )))
+        }
         "text" | "mbox" => Ok(Classified::Node(parser.parse_text(TextStyle::Text)?)),
         "operatorname" | "operatornamewithlimits" => {
             let star = name == "operatornamewithlimits"

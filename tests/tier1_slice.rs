@@ -311,3 +311,31 @@ fn operators() {
         .cmp(&text.depth)
         .is_some_and(|o| o == std::cmp::Ordering::Greater));
 }
+
+#[test]
+fn colon_relations() {
+    for input in [
+        r"a \coloneq b",
+        r"a \coloneqq b",
+        r"a \eqcolon b",
+        r"a \eqqcolon b",
+        r"a \Coloneq b",
+        r"a \Coloneqq b",
+        r"a \Eqcolon b",
+        r"a \dblcolon b",
+        r"a \colonapprox b",
+        r"a \Colonapprox b",
+        r"a \colonsim b",
+        r"a \Colonsim b",
+        r"a \approxcolon b",
+        r"a \Approxcolon b",
+        r"a \simcolon b",
+        r"a \Simcolon b",
+        r"a \colondash b",
+        r"a \Colondash b",
+        r"a \dashcolon b",
+        r"a \Dashcolon b",
+    ] {
+        check(input);
+    }
+}
