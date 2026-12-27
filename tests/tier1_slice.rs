@@ -214,7 +214,7 @@ fn plain_tex_fractions() {
     let dims = |s: &str| layout(&parse(s).unwrap(), &font, MathStyle::Text).unwrap();
     fn has_rule(bx: &latex_rust::MathBox) -> bool {
         match &bx.content {
-            latex_rust::BoxContent::Rule => bx.height.is_zero() == false,
+            latex_rust::BoxContent::Rule => !bx.height.is_zero(),
             latex_rust::BoxContent::HList(v)
             | latex_rust::BoxContent::VList(v)
             | latex_rust::BoxContent::Overlap(v) => v.iter().any(has_rule),
