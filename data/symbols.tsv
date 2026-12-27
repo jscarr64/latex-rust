@@ -505,3 +505,12 @@ _	General	Symbol	\_	Underscore
 ⩴	Relations & Logic	Symbol	\Coloneq	Double colon equals
 ⩴	Relations & Logic	Symbol	\Coloneqq	Double colon equals (legacy name)
 ∷	Relations & Logic	Symbol	\dblcolon	Double colon (proportion)
+(	Delimiters	Symbol	\lparen	Left parenthesis
+)	Delimiters	Symbol	\rparen	Right parenthesis
+[	Delimiters	Symbol	\lbrack	Left bracket
+]	Delimiters	Symbol	\rbrack	Right bracket
+{	Delimiters	Symbol	\lbrace	Left brace
+}	Delimiters	Symbol	\rbrace	Right brace
+|	Delimiters	Symbol	\arrowvert	Arrow vertical bar
+‖	Delimiters	Symbol	\Arrowvert	Double arrow vertical bar
+⎪	Delimiters	Symbol	\bracevert	Brace vertical bar

@@ -339,3 +339,20 @@ fn colon_relations() {
         check(input);
     }
 }
+
+#[test]
+fn delimiter_aliases() {
+    for input in [
+        r"\lparen x \rparen",
+        r"\lbrack x \rbrack",
+        r"\lbrace x \rbrace",
+        r"a \arrowvert b",
+        r"a \Arrowvert b",
+        r"a \bracevert b",
+        r"\left\lparen \frac{1}{2} \right\rparen",
+        r"\left\lbrace \frac{1}{2} \right\rbrace",
+        r"\big\lparen x \big\rparen",
+    ] {
+        check(input);
+    }
+}

@@ -49,7 +49,6 @@ fn genfrac_takes_only_real_delimiters() {
         "\\genfrac{}{a}{}{}|a",
         "\\genfrac{a}{}{}{}|a",
         "\\genfrac{ab}{}{}{}xy",
-        "\\genfrac{\\lbrace}{\\rbrace}{}{}xy",
         "\\genfrac{x}{y}{}{}1 2",
         "\\genfrac{é}{}{}{}1 2",
     ] {
@@ -60,6 +59,7 @@ fn genfrac_takes_only_real_delimiters() {
         "\\genfrac{\\lfloor}{\\rfloor}{}{}12",
         "\\genfrac{\\{}{\\}}{}{}12",
         "\\genfrac{\\langle}{\\rangle}{}{}12",
+        "\\genfrac{\\lbrace}{\\rbrace}{}{}xy",
         "\\genfrac{|}{.}{}{}12",
         "\\genfrac{}{}{}{}12",
         "\\genfrac{.}{.}{}{}12",

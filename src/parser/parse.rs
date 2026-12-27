@@ -479,8 +479,17 @@ impl Parser {
         let d = self.parse_delimiter()?;
         let class = DelimSize::class_from_command(name).unwrap_or_else(|| match &d {
             Delimiter::Char(c) => atom_kind(*c),
-            Delimiter::Named(n) if n == "{" => AtomKind::Open,
-            Delimiter::Named(n) if n == "}" => AtomKind::Close,
+            Delimiter::Named(n) if matches!(n.as_str(), "{" | "lparen" | "lbrack" | "lbrace") => {
+                AtomKind::Open
+            }
+            Delimiter::Named(n) if matches!(n.as_str(), "}" | "rparen" | "rbrack" | "rbrace") => {
+                AtomKind::Close
+            }
+            Delimiter::Named(n)
+                if matches!(n.as_str(), "arrowvert" | "Arrowvert" | "bracevert") =>
+            {
+                AtomKind::Ord
+            }
             _ => AtomKind::Open,
         });
         Ok(MathNode::SizedDelim(d, size, class))
@@ -1515,6 +1524,15 @@ fn is_delimiter_name(name: &str) -> bool {
             | "rgroup"
             | "lmoustache"
             | "rmoustache"
+            | "lparen"
+            | "rparen"
+            | "lbrack"
+            | "rbrack"
+            | "lbrace"
+            | "rbrace"
+            | "arrowvert"
+            | "Arrowvert"
+            | "bracevert"
     )
 }
 

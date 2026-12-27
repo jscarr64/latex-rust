@@ -3853,8 +3853,15 @@ fn symbol_class(name: &str) -> AtomKind {
 
 fn named_delim(n: &str) -> Result<char, Error> {
     let c = match n {
-        "{" => '{',
-        "}" => '}',
+        "{" | "lbrace" => '{',
+        "}" | "rbrace" => '}',
+        "lparen" => '(',
+        "rparen" => ')',
+        "lbrack" => '[',
+        "rbrack" => ']',
+        "arrowvert" => '|',
+        "Arrowvert" => '‖',
+        "bracevert" => '⎪',
         "|" | "Vert" | "lVert" | "rVert" => '‖',
         "vert" | "lvert" | "rvert" => '|',
         "langle" => '⟨',

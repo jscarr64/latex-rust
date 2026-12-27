@@ -3327,8 +3327,17 @@ fn sized_suffix(kind: AtomKind, delim: &Delimiter) -> &'static str {
 fn delim_class(delim: &Delimiter) -> AtomKind {
     match delim {
         Delimiter::Char(c) => atom_class(*c),
-        Delimiter::Named(name) if name == "{" => AtomKind::Open,
-        Delimiter::Named(name) if name == "}" => AtomKind::Close,
+        Delimiter::Named(name) if matches!(name.as_str(), "{" | "lparen" | "lbrack" | "lbrace") => {
+            AtomKind::Open
+        }
+        Delimiter::Named(name) if matches!(name.as_str(), "}" | "rparen" | "rbrack" | "rbrace") => {
+            AtomKind::Close
+        }
+        Delimiter::Named(name)
+            if matches!(name.as_str(), "arrowvert" | "Arrowvert" | "bracevert") =>
+        {
+            AtomKind::Ord
+        }
         Delimiter::Empty | Delimiter::Named(_) => AtomKind::Open,
     }
 }

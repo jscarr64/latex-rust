@@ -252,10 +252,10 @@ pub fn symbol_atom_kind(name: &str) -> AtomKind {
         | "notequiv" => AtomKind::Rel,
 
         "(" | "[" | "{" | "langle" | "lfloor" | "lceil" | "lvert" | "lVert" | "ulcorner"
-        | "llcorner" => AtomKind::Open,
+        | "llcorner" | "lparen" | "lbrack" | "lbrace" => AtomKind::Open,
 
         ")" | "]" | "}" | "rangle" | "rfloor" | "rceil" | "rvert" | "rVert" | "urcorner"
-        | "lrcorner" => AtomKind::Close,
+        | "lrcorner" | "rparen" | "rbrack" | "rbrace" => AtomKind::Close,
 
         "," | ";" | "ldotp" | "cdotp" | "ldots" | "dotsc" | "dotso" => AtomKind::Punct,
 
@@ -263,7 +263,7 @@ pub fn symbol_atom_kind(name: &str) -> AtomKind {
             AtomKind::Inner
         }
 
-        "vert" | "Vert" | "|" => AtomKind::Ord,
+        "vert" | "Vert" | "|" | "arrowvert" | "Arrowvert" | "bracevert" => AtomKind::Ord,
 
         _ => AtomKind::Ord,
     }
