@@ -38,7 +38,7 @@ pub enum GlyphFace {
 
 impl GlyphFace {
     /// The face to draw this glyph from, given the caller's math face.
-    pub(crate) fn font<'a>(self, math: &'a MathFont) -> Option<&'a MathFont> {
+    pub(crate) fn font(self, math: &MathFont) -> Option<&MathFont> {
         match self {
             Self::Math => Some(math),
             Self::Text => crate::font::embedded_text_font(),
