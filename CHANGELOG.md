@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.0.1] — 2026-12-27
+
+Housekeeping cleanup, docs only: README now leads with the 4.0.0 breaking-release
+callout (five enums `#[non_exhaustive]`, `FracStyle` no longer `Copy`)
+so the crates.io page matches GitHub. No code, API, or behavior changes.
+
 ## [4.0.0] — 2026-12-27
 
 Major bump ruled 2026-12-27: `FracStyle` loses `Copy` and five public
