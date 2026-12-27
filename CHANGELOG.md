@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Starred display environments `align*`, `equation*`, `gather*`,
+  `multline*`, `alignat*`, `eqnarray*`: same layout, no auto number,
+  an explicit `\tag` still shows and binds its labels.
+- `alignat` / `alignedat` with the declared `{n}` pair count, and the
+  legacy `eqnarray` rcl triple with per-row numbers.
+- `dcases`, `rcases`, `darray` (display-style cells / right brace),
+  `smallmatrix`, and `subarray{c|l}` (script-style).
+- The mathtools `matrix*` family (`matrix*`, `pmatrix*`, `bmatrix*`,
+  `Bmatrix*`, `vmatrix*`, `Vmatrix*`) with optional `[r]` / `[l]` /
+  `[c]` column alignment.
+- Array `\multicolumn{n}{spec}{body}` (including its border rules),
+  `\cline{a-b}`, and `\hdashline`.
+- amscd `CD` commutative diagrams: `@>>>`, `@<<<`, `@VVV`, `@AAA`,
+  `@=`, `@|`, `@.` with labels, arrows stretched to their column/row.
+
 ## [3.1.0] — 2026-12-24
 
 ### Fixed

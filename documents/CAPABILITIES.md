@@ -183,10 +183,10 @@ Font metrics are stored as exact-rational `Dim` values — no hardware float in 
 | Limits on operators | ✅ | Display vs inline position |
 | Delimiters `\left \right` | ✅ | Sized to content; extensible variants |
 | Fixed-size delimiters | ✅ | `\big \Big \bigg \Bigg` |
-| Matrices | ✅ | pmatrix (and siblings) |
-| Cases `\begin{cases}` | ✅ | Left brace; quad between columns (`golds/envs.toml`) |
-| Arrays `\begin{array}` | ✅ | `l` `c` `r` `\|`, `\hline` (`golds/envs.toml`) |
-| Aligned equations | ✅ | `\begin{aligned}` / `split` RL columns |
+| Matrices | ✅ | pmatrix (and siblings), `matrix*` family with `[r]`/`[l]`/`[c]`, `smallmatrix`, `subarray{c\|l}` |
+| Cases `\begin{cases}` | ✅ | Left brace; quad between columns (`golds/envs.toml`); `dcases` display cells, `rcases` right brace |
+| Arrays `\begin{array}` | ✅ | `l` `c` `r` `\|`, `\hline`, `\multicolumn`, `\cline`, `\hdashline`; `darray` display cells (`golds/envs.toml`) |
+| Aligned equations | ✅ | `\begin{aligned}` / `split` RL columns; `alignedat{n}` |
 
 ### 4.2 Symbols
 
@@ -274,6 +274,10 @@ Font metrics are stored as exact-rational `Dim` values — no hardware float in 
 | `\begin{gather}` | ✅ | Centered rows; per-row numbers |
 | `\begin{multline}` | ✅ | First left, last right, middle center |
 | `\begin{split}` | ✅ | Same alignment as `aligned`; number from enclosing `equation` |
+| Starred forms | ✅ | `align*` `equation*` `gather*` `multline*` `alignat*` `eqnarray*`: no auto number, `\tag` still shows |
+| `\begin{alignat}` | ✅ | Declared `{n}` pair count; per-row numbers |
+| `\begin{eqnarray}` | ✅ | Legacy rcl triple; per-row numbers |
+| `\begin{CD}` | ✅ | amscd arrows `@>>>` `@VVV` `@=` `@\|` `@.` with labels |
 | `\substack` | ✅ | Script-style centered stack |
 | `\intertext` | ✅ | Full-width text row in `align` |
 | `\nonumber \notag` | ✅ | |
