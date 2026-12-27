@@ -286,3 +286,28 @@ fn fonts_text_and_sizes() {
         .cmp(&(width(r"{\tiny x}") + width("x") + width("x")))
         .is_some_and(|o| o == std::cmp::Ordering::Less));
 }
+
+#[test]
+fn operators() {
+    for input in [
+        r"\argmax_{x} f(x)",
+        r"\argmin_{x} f(x)",
+        r"\injlim_{n} A_n",
+        r"\projlim_{n} A_n",
+        r"\varlimsup_{n} a_n",
+        r"\varliminf_{n} a_n",
+        r"\hom(A,B)",
+        r"\coker f",
+    ] {
+        check(input);
+    }
+    // argmax takes limits under it in display style
+    let font = MathFont::stix_two_math().unwrap();
+    let ast = parse(r"\argmax_{x}").unwrap();
+    let text = layout(&ast, &font, MathStyle::Text).unwrap();
+    let display = layout(&ast, &font, MathStyle::Display).unwrap();
+    assert!(display
+        .depth
+        .cmp(&text.depth)
+        .is_some_and(|o| o == std::cmp::Ordering::Greater));
+}

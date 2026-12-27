@@ -2017,11 +2017,32 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "lim" => Ok(Classified::Node(MathNode::Limit(None))),
         "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan" | "sinh"
         | "cosh" | "tanh" | "coth" | "log" | "ln" | "lg" | "exp" | "limsup" | "liminf" | "sup"
-        | "inf" | "max" | "min" | "det" | "dim" | "ker" | "deg" | "gcd" | "lcm" | "Pr" | "arg" => {
-            Ok(Classified::Node(MathNode::Operator(
-                name.to_string(),
-                false,
-            )))
+        | "inf" | "max" | "min" | "det" | "dim" | "ker" | "deg" | "gcd" | "lcm" | "Pr" | "arg"
+        | "hom" | "coker" => Ok(Classified::Node(MathNode::Operator(
+            name.to_string(),
+            false,
+        ))),
+        "argmax" | "argmin" | "injlim" | "projlim" => {
+            Ok(Classified::Node(MathNode::Operator(name.to_string(), true)))
+        }
+        "varlimsup" | "varliminf" => {
+            let kind = if name == "varlimsup" {
+                AccentKind::Overline
+            } else {
+                AccentKind::Underline
+            };
+            Ok(Classified::Node(MathNode::OpLimits {
+                mode: LimitsMode::DisplayLimits,
+                base: Box::new(MathNode::Classed(
+                    AtomKind::Op,
+                    Box::new(MathNode::Accent(
+                        Box::new(MathNode::Operator("lim".into(), false)),
+                        kind,
+                    )),
+                )),
+                sub: None,
+                sup: None,
+            }))
         }
         "coprod" | "bigcup" | "bigcap" | "bigsqcup" | "bigvee" | "bigwedge" | "bigoplus"
         | "bigotimes" | "biguplus" => {

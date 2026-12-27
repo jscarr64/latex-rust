@@ -1132,7 +1132,9 @@ fn apply_scripts(mut nucleus: MathNode, sub: Option<MathNode>, sup: Option<MathN
             nucleus
         }
         Base::OperatorLimits => MathNode::OpLimits {
-            mode: super::ast::LimitsMode::Limits,
+            // \operatorname* semantics: limits in display, side scripts
+            // in text, like \max.
+            mode: super::ast::LimitsMode::DisplayLimits,
             base: Box::new(nucleus),
             sub: sub.map(Box::new),
             sup: sup.map(Box::new),

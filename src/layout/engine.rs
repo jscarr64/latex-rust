@@ -883,7 +883,14 @@ impl Engine<'_> {
                 return self.large_op(ch, None, None, style, limits);
             }
         }
-        self.text_run(name, TextStyle::Rm, style).map(|mut it| {
+        let shown = match name {
+            "argmax" => "arg max",
+            "argmin" => "arg min",
+            "injlim" => "inj lim",
+            "projlim" => "proj lim",
+            other => other,
+        };
+        self.text_run(shown, TextStyle::Rm, style).map(|mut it| {
             it.class = Some(AtomKind::Op);
             it
         })

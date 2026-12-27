@@ -3242,9 +3242,9 @@ fn operator_limits(name: &str) -> Option<bool> {
     Some(match name {
         "sin" | "cos" | "tan" | "cot" | "sec" | "csc" | "arcsin" | "arccos" | "arctan" | "sinh"
         | "cosh" | "tanh" | "coth" | "log" | "ln" | "lg" | "exp" | "limsup" | "liminf" | "sup"
-        | "inf" | "max" | "min" | "det" | "dim" | "ker" | "deg" | "gcd" | "lcm" | "Pr" | "arg" => {
-            false
-        }
+        | "inf" | "max" | "min" | "det" | "dim" | "ker" | "deg" | "gcd" | "lcm" | "Pr" | "arg"
+        | "hom" | "coker" => false,
+        "argmax" | "argmin" | "injlim" | "projlim" => true,
         "coprod" | "bigcup" | "bigcap" | "bigsqcup" | "bigvee" | "bigwedge" | "bigoplus"
         | "bigotimes" | "biguplus" => true,
         _ => return None,
