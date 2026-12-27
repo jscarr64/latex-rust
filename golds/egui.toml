@@ -126,7 +126,7 @@ mesh_count = "1"
 rect_count = "1"
 vertex_count = "150"
 index_count = "444"
-rect_width_px = "24.985332489013671875"
+rect_width_px = "25.2653331756591796875"
 rect_height_px = "23.025333404541015625"
 color = "yellow-rect"
 

@@ -19,6 +19,49 @@
 - amscd `CD` commutative diagrams: `@>>>`, `@<<<`, `@VVV`, `@AAA`,
   `@=`, `@|`, `@.` with labels, arrows stretched to their column/row.
 
+- User macros: `\newcommand`, `\renewcommand`, `\providecommand`,
+  `\def`, `\gdef`, `\let`, `\DeclareMathOperator` (and starred form),
+  scoped to one parse and to their brace group, bounded expansion.
+  Delimited `\def` parameters and `\edef`/`\expandafter` are honest
+  errors.
+- Extensible arrows `\xmapsto`, `\xRightarrow`, `\xLeftarrow`,
+  `\xleftrightarrow`, `\xLeftrightarrow`, hook/twohead/harpoon forms,
+  `\xlongequal`; accents `\overgroup`, `\undergroup`, `\overparen`,
+  `\underparen`, `\overbracket`, `\underbracket`, `\utilde`,
+  `\Overrightarrow`.
+- Layout: `\smash[t/b]`, `\mathclap`/`\clap`/`\llap`/`\rlap`,
+  `\raisebox`, `\kern`/`\mkern`/`\mskip`/`\mspace`, `\thinspace`,
+  `\medspace`, `\thickspace`, `\enspace`, `\nobreakspace`, `\vspace`,
+  `\mathstrut`, `\displaylimits`, `\operatorname*`, `\sideset`,
+  `\prescript`, `\eqref`, atom wrappers (`\mathop` … `\mathalpha`).
+- Plain-TeX `\atop`, `\brace`, `\brack`, `\above`.
+- Fonts/text: `\bm`, `\bold`, `\Bbb`, `\mathbfit`, `\mathsfit`,
+  `\mathbfsf`, `\mathbffrak`, `\textnormal`, `\textup`, `\textsl`,
+  `\textsc`, `\emph`, size switches, `\ensuremath`, `\textcircled`.
+- Operators `\argmax`, `\argmin`, `\injlim`, `\projlim`,
+  `\varlimsup`, `\varliminf`, `\hom`, `\coker`; mathtools colon
+  relations; delimiter aliases `\lparen` … `\bracevert`.
+  `data/symbols.tsv` grows 476 → 515 rows.
+
+### Fixed
+
+- `\binom`/`\dbinom`/`\tbinom`/`\genfrac` delimiters are sized by
+  TeX's `\delim1`/`\delim2` (σ20/σ21), not by content; `\genfrac`
+  thickness and style arguments are honored, empty delimiter sides parse,
+  and no fraction rule is drawn for binom / zero thickness.
+- `\boxed{x}` counts the framed list's trailing italic correction and
+  now matches xelatex/STIX exactly (w=1.2490em).
+
+### Changed
+
+- `documents/CAPABILITIES.md` rewritten to describe the current crate
+  (it was stale at 1.0.2), including what is not TeX-dimension-verified
+  and what stays out of scope.
+- `FracStyle` is no longer `Copy` (`\genfrac` carries a `Dim`
+  thickness); new variants on the exhaustive `AccentKind`, `TextStyle`,
+  `SpaceKind`, `MatrixStyle`, and `EnvRow` enums. The next version bump
+  is a maintainer semver call.
+
 ## [3.1.0] — 2026-12-24
 
 ### Fixed
