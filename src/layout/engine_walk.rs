@@ -622,7 +622,13 @@ impl Engine<'_> {
             | MatrixStyle::VVmatrix
             | MatrixStyle::BBmatrix
             | MatrixStyle::Smallmatrix
-            | MatrixStyle::Subarray => {
+            | MatrixStyle::Subarray
+            | MatrixStyle::MatrixStar
+            | MatrixStyle::PmatrixStar
+            | MatrixStyle::BmatrixStar
+            | MatrixStyle::BBmatrixStar
+            | MatrixStyle::VmatrixStar
+            | MatrixStyle::VVmatrixStar => {
                 if rows.iter().any(|row| !matches!(row, EnvRow::Cells { .. })) {
                     return Ok(());
                 }

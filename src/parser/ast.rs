@@ -449,6 +449,20 @@ pub enum MatrixStyle {
     /// `{subarray}`: script-style single column; the `colspec` holds
     /// the one alignment (`c` or `l`) from the `{c}` / `{l}` argument.
     Subarray,
+    /// `{matrix*}` (mathtools): matrix with an optional `[r]` / `[l]` /
+    /// `[c]` column alignment, held as the one `colspec` entry when
+    /// written; empty means the default centred columns.
+    MatrixStar,
+    /// `{pmatrix*}`: see [`MatrixStyle::MatrixStar`].
+    PmatrixStar,
+    /// `{bmatrix*}`: see [`MatrixStyle::MatrixStar`].
+    BmatrixStar,
+    /// `{Bmatrix*}`: see [`MatrixStyle::MatrixStar`].
+    BBmatrixStar,
+    /// `{vmatrix*}`: see [`MatrixStyle::MatrixStar`].
+    VmatrixStar,
+    /// `{Vmatrix*}`: see [`MatrixStyle::MatrixStar`].
+    VVmatrixStar,
 }
 
 impl MatrixStyle {
@@ -483,6 +497,12 @@ impl MatrixStyle {
             Self::Darray => "darray",
             Self::Smallmatrix => "smallmatrix",
             Self::Subarray => "subarray",
+            Self::MatrixStar => "matrix*",
+            Self::PmatrixStar => "pmatrix*",
+            Self::BmatrixStar => "bmatrix*",
+            Self::BBmatrixStar => "Bmatrix*",
+            Self::VmatrixStar => "vmatrix*",
+            Self::VVmatrixStar => "Vmatrix*",
         }
     }
 
@@ -545,6 +565,21 @@ impl MatrixStyle {
     #[must_use]
     pub fn is_alignat_family(self) -> bool {
         matches!(self, Self::Alignat | Self::AlignatStar | Self::Alignedat)
+    }
+
+    /// True for the mathtools `matrix*` family, whose optional
+    /// `[r]` / `[l]` / `[c]` argument is the one `colspec` entry.
+    #[must_use]
+    pub fn is_matrix_star_family(self) -> bool {
+        matches!(
+            self,
+            Self::MatrixStar
+                | Self::PmatrixStar
+                | Self::BmatrixStar
+                | Self::BBmatrixStar
+                | Self::VmatrixStar
+                | Self::VVmatrixStar
+        )
     }
 }
 
@@ -3156,6 +3191,12 @@ fn write_matrix<'a>(
         out.push('{');
         out.push_str(&spec.len().to_string());
         out.push('}');
+    } else if style.is_matrix_star_family() {
+        if let Some(col) = spec.first() {
+            out.push('[');
+            out.push(col.gold());
+            out.push(']');
+        }
     } else if matches!(style, MatrixStyle::Array | MatrixStyle::Darray) || !spec.is_empty() {
         out.push('{');
         for col in spec {

@@ -2272,6 +2272,12 @@ fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
         "darray" => MatrixStyle::Darray,
         "smallmatrix" => MatrixStyle::Smallmatrix,
         "subarray" => MatrixStyle::Subarray,
+        "matrix*" => MatrixStyle::MatrixStar,
+        "pmatrix*" => MatrixStyle::PmatrixStar,
+        "bmatrix*" => MatrixStyle::BmatrixStar,
+        "Bmatrix*" => MatrixStyle::BBmatrixStar,
+        "vmatrix*" => MatrixStyle::VmatrixStar,
+        "Vmatrix*" => MatrixStyle::VVmatrixStar,
         other => {
             return Err(ParseError::Unsupported(format!("environment {other}")));
         }
@@ -2306,6 +2312,38 @@ fn start_begin(parser: &mut super::Parser) -> Result<Classified, ParseError> {
                         "subarray alignment `{other}` is not c or l"
                     )));
                 }
+            }
+        }
+        // mathtools matrix* family: optional [r] / [l] / [c].
+        MatrixStyle::MatrixStar
+        | MatrixStyle::PmatrixStar
+        | MatrixStyle::BmatrixStar
+        | MatrixStyle::BBmatrixStar
+        | MatrixStyle::VmatrixStar
+        | MatrixStyle::VVmatrixStar => {
+            if matches!(parser.peek_ws(), Some(Token::Char('['))) {
+                parser.bump();
+                let arg = parser.collect_until_char(']')?;
+                match parser.bump() {
+                    Some(Token::Char(']')) => {}
+                    _ => {
+                        return Err(ParseError::Malformed(format!(
+                            "expected ']' after {name} alignment"
+                        )));
+                    }
+                }
+                match arg.trim() {
+                    "r" => vec![ColSpec::Right],
+                    "l" => vec![ColSpec::Left],
+                    "c" => vec![ColSpec::Center],
+                    other => {
+                        return Err(ParseError::Malformed(format!(
+                            "{name} alignment `[{other}]` is not [r], [l], or [c]"
+                        )));
+                    }
+                }
+            } else {
+                Vec::new()
             }
         }
         _ => Vec::new(),

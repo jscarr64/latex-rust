@@ -2453,7 +2453,7 @@ impl Engine<'_> {
         } else {
             self.tex_points_in_root_em(TEX_ARRAY_COLSEP_PT * 2)
         };
-        let align = if style_m == MatrixStyle::Subarray {
+        let align = if style_m == MatrixStyle::Subarray || style_m.is_matrix_star_family() {
             spec.first().copied().unwrap_or(ColSpec::Center)
         } else {
             ColSpec::Center
@@ -3956,11 +3956,11 @@ fn named_delim(n: &str) -> Result<char, Error> {
 
 fn matrix_delims(s: MatrixStyle) -> (Option<char>, Option<char>) {
     match s {
-        MatrixStyle::Pmatrix => (Some('('), Some(')')),
-        MatrixStyle::Bmatrix => (Some('['), Some(']')),
-        MatrixStyle::Vmatrix => (Some('|'), Some('|')),
-        MatrixStyle::VVmatrix => (Some('‖'), Some('‖')),
-        MatrixStyle::BBmatrix => (Some('{'), Some('}')),
+        MatrixStyle::Pmatrix | MatrixStyle::PmatrixStar => (Some('('), Some(')')),
+        MatrixStyle::Bmatrix | MatrixStyle::BmatrixStar => (Some('['), Some(']')),
+        MatrixStyle::Vmatrix | MatrixStyle::VmatrixStar => (Some('|'), Some('|')),
+        MatrixStyle::VVmatrix | MatrixStyle::VVmatrixStar => (Some('‖'), Some('‖')),
+        MatrixStyle::BBmatrix | MatrixStyle::BBmatrixStar => (Some('{'), Some('}')),
         MatrixStyle::Cases => (Some('{'), None),
         _ => (None, None),
     }
