@@ -41,65 +41,68 @@ pub(crate) fn expand_macros(input: &str) -> Result<String, ParseError> {
     let mut out = String::with_capacity(input.len());
     let mut depth = 0usize;
     let mut expansions = 0usize;
-    // Stack of source chunks to scan, last first. Macro expansions are
-    // pushed ahead of the unconsumed tail, so bodies rescan in place.
-    let mut pending: Vec<String> = vec![input.to_string()];
+    // Stack of source frames to scan, last first. Each frame is an owned
+    // chunk plus a byte offset into it; scanning advances the offset
+    // instead of copying the unconsumed tail (copying the tail per chunk
+    // made expansion quadratic in input size). Macro expansions are
+    // pushed ahead of the unconsumed remainder, so bodies rescan in place.
+    let mut pending: Vec<(String, usize)> = vec![(input.to_string(), 0)];
 
-    while let Some(cur) = pending.pop() {
-        if cur.is_empty() {
-            continue;
-        }
-        let (chunk, tail) = split_first(&cur);
-        let tail = tail.to_string();
-        match chunk {
-            Chunk::Text(text) => {
-                let text = text.to_string();
-                for ch in text.chars() {
-                    match ch {
-                        '{' => depth += 1,
-                        '}' => {
-                            depth = depth.saturating_sub(1);
-                            macros.retain(|_, m| {
-                                m.scope_depth == usize::MAX || m.scope_depth <= depth
-                            });
+    while let Some((cur, mut pos)) = pending.pop() {
+        loop {
+            if pos >= cur.len() {
+                break;
+            }
+            let (chunk, tail) = split_first(&cur[pos..]);
+            match chunk {
+                Chunk::Text(text) => {
+                    for ch in text.chars() {
+                        match ch {
+                            '{' => depth += 1,
+                            '}' => {
+                                depth = depth.saturating_sub(1);
+                                if !macros.is_empty() {
+                                    macros.retain(|_, m| {
+                                        m.scope_depth == usize::MAX || m.scope_depth <= depth
+                                    });
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
+                    out.push_str(text);
+                    pos = cur.len() - tail.len();
                 }
-                out.push_str(&text);
-                if !tail.is_empty() {
-                    pending.push(tail);
-                }
-            }
-            Chunk::Command(name, after) => {
-                let name = name.to_string();
-                let mut src = after.to_string();
-                let expansion = handle_command(
-                    &name,
-                    &mut src,
-                    &mut macros,
-                    depth,
-                    &mut out,
-                    &mut expansions,
-                )?;
-                if expansion.is_none() {
-                    out.push('\\');
-                    out.push_str(&name);
-                }
-                if !src.is_empty() {
-                    pending.push(src);
-                }
-                if let Some(expanded) = expansion {
-                    if !expanded.is_empty() {
-                        pending.push(expanded);
+                Chunk::Command(name, after) => {
+                    let name = name.to_string();
+                    let mut src: &str = after;
+                    let expansion = handle_command(
+                        &name,
+                        &mut src,
+                        &mut macros,
+                        depth,
+                        &mut out,
+                        &mut expansions,
+                    )?;
+                    if expansion.is_none() {
+                        out.push('\\');
+                        out.push_str(&name);
+                    }
+                    pos = cur.len() - src.len();
+                    if let Some(expanded) = expansion {
+                        if !expanded.is_empty() {
+                            pending.push((cur, pos));
+                            pending.push((expanded, 0));
+                            break;
+                        }
                     }
                 }
             }
-        }
-        if out.len() > MAX_OUTPUT {
-            return Err(ParseError::Malformed(
-                "macro expansion exceeds size limit".into(),
-            ));
+            if out.len() > MAX_OUTPUT {
+                return Err(ParseError::Malformed(
+                    "macro expansion exceeds size limit".into(),
+                ));
+            }
         }
     }
     Ok(out)
@@ -167,7 +170,7 @@ const VERBATIM_BODY: &[&str] = &[
 /// to `out` verbatim (or was a definition, which emits nothing).
 fn handle_command(
     name: &str,
-    src: &mut String,
+    src: &mut &str,
     macros: &mut HashMap<String, Macro>,
     depth: usize,
     out: &mut String,
@@ -290,7 +293,7 @@ fn handle_command(
         )),
         _ if VERBATIM_BODY.contains(&name) => {
             // Copy the command, an optional star, and its braced body as-is.
-            let saved = src.clone();
+            let saved = *src;
             out.push('\\');
             out.push_str(name);
             if eat_star(src) {
@@ -358,7 +361,7 @@ fn handle_command(
 }
 
 fn define_def(
-    src: &mut String,
+    src: &mut &str,
     macros: &mut HashMap<String, Macro>,
     scope_depth: usize,
 ) -> Result<(), ParseError> {
@@ -384,7 +387,7 @@ fn define_def(
                 )));
             }
             nargs = n;
-            *src = rest[digit.len_utf8()..].to_string();
+            *src = &rest[digit.len_utf8()..];
         } else if src.is_empty() {
             return Err(ParseError::Malformed("\\def: missing body".into()));
         } else {
@@ -408,7 +411,7 @@ fn define_def(
 }
 
 fn define_let(
-    src: &mut String,
+    src: &mut &str,
     macros: &mut HashMap<String, Macro>,
     scope_depth: usize,
 ) -> Result<(), ParseError> {
@@ -416,7 +419,7 @@ fn define_let(
     let target = parse_command_name(src, "let")?;
     skip_ws(src);
     if let Some(rest) = src.strip_prefix('=') {
-        *src = rest.to_string();
+        *src = rest;
         skip_ws(src);
     }
     let source = parse_command_name(src, "let")?;
@@ -532,17 +535,14 @@ fn is_builtin(name: &str) -> bool {
         )
 }
 
-fn skip_ws(src: &mut String) {
-    let trimmed = src.trim_start();
-    if trimmed.len() != src.len() {
-        *src = trimmed.to_string();
-    }
+fn skip_ws(src: &mut &str) {
+    *src = src.trim_start();
 }
 
-fn eat_star(src: &mut String) -> bool {
+fn eat_star(src: &mut &str) -> bool {
     skip_ws(src);
     if let Some(rest) = src.strip_prefix('*') {
-        *src = rest.to_string();
+        *src = rest;
         true
     } else {
         false
@@ -550,7 +550,7 @@ fn eat_star(src: &mut String) -> bool {
 }
 
 /// Read `{\foo}` or a bare `\foo` as a definition target.
-fn parse_command_name(src: &mut String, ctx: &str) -> Result<String, ParseError> {
+fn parse_command_name(src: &mut &str, ctx: &str) -> Result<String, ParseError> {
     skip_ws(src);
     if src.starts_with('{') {
         let inner = parse_group(src, ctx)?;
@@ -577,7 +577,7 @@ fn parse_command_name(src: &mut String, ctx: &str) -> Result<String, ParseError>
             )));
         }
         let name = rest[..n].to_string();
-        *src = rest[n..].to_string();
+        *src = &rest[n..];
         return Ok(name);
     }
     Err(ParseError::Malformed(format!(
@@ -586,7 +586,7 @@ fn parse_command_name(src: &mut String, ctx: &str) -> Result<String, ParseError>
 }
 
 /// `[n]` and optional `[default]` after `\newcommand{\foo}`.
-fn parse_arg_spec(src: &mut String, ctx: &str) -> Result<(usize, Option<String>), ParseError> {
+fn parse_arg_spec(src: &mut &str, ctx: &str) -> Result<(usize, Option<String>), ParseError> {
     skip_ws(src);
     if !src.starts_with('[') {
         return Ok((0, None));
@@ -611,7 +611,7 @@ fn parse_arg_spec(src: &mut String, ctx: &str) -> Result<(usize, Option<String>)
 }
 
 /// Balanced `{...}` group; returns the inner text. `\{`/`\}` do not count.
-fn parse_group(src: &mut String, ctx: &str) -> Result<String, ParseError> {
+fn parse_group(src: &mut &str, ctx: &str) -> Result<String, ParseError> {
     skip_ws(src);
     if !src.starts_with('{') {
         return Err(ParseError::Malformed(format!(
@@ -627,7 +627,7 @@ fn parse_group(src: &mut String, ctx: &str) -> Result<String, ParseError> {
                 depth -= 1;
                 if depth == 0 {
                     let inner = src[1..i].to_string();
-                    *src = src[i + 1..].to_string();
+                    *src = &src[i + 1..];
                     return Ok(inner);
                 }
             }
@@ -639,7 +639,7 @@ fn parse_group(src: &mut String, ctx: &str) -> Result<String, ParseError> {
 }
 
 /// Balanced `[...]`; braces inside shield brackets.
-fn parse_bracket(src: &mut String, ctx: &str) -> Result<String, ParseError> {
+fn parse_bracket(src: &mut &str, ctx: &str) -> Result<String, ParseError> {
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
     let mut prev_backslash = false;
@@ -652,7 +652,7 @@ fn parse_bracket(src: &mut String, ctx: &str) -> Result<String, ParseError> {
                 bracket_depth -= 1;
                 if bracket_depth == 0 {
                     let inner = src[1..i].to_string();
-                    *src = src[i + 1..].to_string();
+                    *src = &src[i + 1..];
                     return Ok(inner);
                 }
             }
@@ -665,7 +665,7 @@ fn parse_bracket(src: &mut String, ctx: &str) -> Result<String, ParseError> {
 
 /// One macro argument: a braced group (braces stripped) or a single token
 /// (control sequence or one character).
-fn parse_arg(src: &mut String, name: &str) -> Result<String, ParseError> {
+fn parse_arg(src: &mut &str, name: &str) -> Result<String, ParseError> {
     skip_ws(src);
     if src.is_empty() {
         return Err(ParseError::Malformed(format!("\\{name}: missing argument")));
@@ -686,12 +686,12 @@ fn parse_arg(src: &mut String, name: &str) -> Result<String, ParseError> {
             return Err(ParseError::Malformed(format!("\\{name}: missing argument")));
         }
         let arg = src[..1 + n].to_string();
-        *src = src[1 + n..].to_string();
+        *src = &src[1 + n..];
         return Ok(arg);
     }
     let ch = src.chars().next().expect("non-empty checked");
     let arg = ch.to_string();
-    *src = src[ch.len_utf8()..].to_string();
+    *src = &src[ch.len_utf8()..];
     Ok(arg)
 }
 
@@ -761,8 +761,8 @@ fn peek_command(src: &str) -> Option<String> {
     }
 }
 
-fn consume_command(src: &mut String) {
+fn consume_command(src: &mut &str) {
     if let Some(name) = peek_command(src) {
-        *src = src[1 + name.len()..].to_string();
+        *src = &src[1 + name.len()..];
     }
 }
