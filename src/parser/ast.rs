@@ -122,6 +122,8 @@ pub enum AccentKind {
     Overbracket,
     /// `\underbracket`
     Underbracket,
+    /// `\textcircled{x}` — combining enclosing circle.
+    Circled,
 }
 
 impl AccentKind {
@@ -165,6 +167,7 @@ impl AccentKind {
             Self::Underparen => "underparen",
             Self::Overbracket => "overbracket",
             Self::Underbracket => "underbracket",
+            Self::Circled => "textcircled",
         }
     }
 }
@@ -196,6 +199,18 @@ pub enum TextStyle {
     Pmb,
     /// `\text`
     Text,
+    /// `\mathbfit`
+    BfIt,
+    /// `\mathsfit`
+    SfIt,
+    /// `\mathbfsf`
+    BfSf,
+    /// `\mathbffrak`
+    BfFrak,
+    /// `\textsl`
+    Sl,
+    /// `\textsc`
+    Sc,
 }
 
 impl TextStyle {
@@ -213,6 +228,12 @@ impl TextStyle {
             Self::Boldsymbol => "boldsymbol",
             Self::Pmb => "pmb",
             Self::Text => "text",
+            Self::BfIt => "bfit",
+            Self::SfIt => "sfit",
+            Self::BfSf => "bfsf",
+            Self::BfFrak => "bffrak",
+            Self::Sl => "sl",
+            Self::Sc => "sc",
         }
     }
 }
@@ -2556,8 +2577,12 @@ fn write_adjust<'a>(out: &mut LatexBuf<'a>, kind: &AdjustKind, body: &'a MathNod
             write_arg_after_option(out, body);
         }
         AdjustKind::Scale { name, .. } => {
+            // Size switches are declarations: print the group that bounds
+            // their scope so reparsing consumes the same body.
+            out.push('{');
             write_cmd(out, name);
-            write_arg(out, body);
+            out.node(body);
+            out.push('}');
         }
     }
 }
@@ -3333,6 +3358,12 @@ fn style_cmd(style: TextStyle) -> &'static str {
         TextStyle::Boldsymbol => "boldsymbol",
         TextStyle::Pmb => "pmb",
         TextStyle::Text => "text",
+        TextStyle::BfIt => "mathbfit",
+        TextStyle::SfIt => "mathsfit",
+        TextStyle::BfSf => "mathbfsf",
+        TextStyle::BfFrak => "mathbffrak",
+        TextStyle::Sl => "textsl",
+        TextStyle::Sc => "textsc",
     }
 }
 
@@ -3364,6 +3395,8 @@ fn text_cmd(style: TextStyle) -> &'static str {
         TextStyle::It => "textit",
         TextStyle::Sf => "textsf",
         TextStyle::Tt => "texttt",
+        TextStyle::Sl => "textsl",
+        TextStyle::Sc => "textsc",
         _ => "text",
     }
 }

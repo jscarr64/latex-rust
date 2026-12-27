@@ -817,7 +817,12 @@ impl Engine<'_> {
                 match item {
                     TextItem::Str(s) => {
                         for c in s.chars() {
-                            kids.push(self.glyph(styled_char(c, cur_style), style)?);
+                            let mut kid = self.glyph(styled_char(c, cur_style), style)?;
+                            if cur_style == TextStyle::Sc && c.is_ascii_lowercase() {
+                                // small caps: uppercase glyph at reduced size
+                                scale_box(&mut kid, &Dim::ratio(4, 5));
+                            }
+                            kids.push(kid);
                         }
                     }
                     TextItem::Space | TextItem::ControlSpace | TextItem::NoBreakSpace => {
@@ -3562,6 +3567,7 @@ fn is_tex_accent(kind: AccentKind) -> bool {
             | AccentKind::Underparen
             | AccentKind::Overbracket
             | AccentKind::Underbracket
+            | AccentKind::Circled
     )
 }
 
@@ -3679,6 +3685,7 @@ fn accent_candidates(kind: AccentKind) -> &'static [char] {
         AccentKind::OverRightArrow => &['\u{20D7}'],
         AccentKind::Overbracket => &['⎴'],
         AccentKind::Underbracket => &['⎵'],
+        AccentKind::Circled => &['\u{20DD}'],
         AccentKind::Not
         | AccentKind::Overline
         | AccentKind::Underline

@@ -236,3 +236,53 @@ fn plain_tex_fractions() {
     assert!(parse(r"a \atop").is_err());
     assert!(parse(r"a \above b").is_err());
 }
+
+#[test]
+fn fonts_text_and_sizes() {
+    for input in [
+        r"\bm{x}",
+        r"\bold{x}",
+        r"\Bbb{R}",
+        r"\mathbfit{Ab1}",
+        r"\mathsfit{Ab1}",
+        r"\mathbfsf{Ab1}",
+        r"\mathbffrak{Ab}",
+        r"\textnormal{hello world}",
+        r"\textup{hello}",
+        r"\textsl{hello}",
+        r"\textsc{Hello}",
+        r"\emph{hello}",
+        r"\text{a \emph{b} c}",
+        r"\text{a \textsc{b} c}",
+        r"{\tiny x y}z",
+        r"{\scriptsize x}",
+        r"{\footnotesize x}",
+        r"{\small x}",
+        r"{\normalsize x}",
+        r"{\large x}",
+        r"{\Large x}",
+        r"{\LARGE x}",
+        r"{\huge x}",
+        r"{\Huge x}",
+        r"\ensuremath{x+y}",
+        r"\textcircled{1}",
+        r"\textcircled{a}",
+    ] {
+        check(input);
+    }
+    // size switches really scale, in order
+    assert!(width(r"{\tiny x}")
+        .cmp(&width("x"))
+        .is_some_and(|o| o == std::cmp::Ordering::Less));
+    assert!(width(r"{\Huge x}")
+        .cmp(&width("x"))
+        .is_some_and(|o| o == std::cmp::Ordering::Greater));
+    // declaration scope ends at the group
+    let scoped = width(r"{\tiny x}x");
+    assert!(scoped
+        .cmp(&width(r"{\tiny x}"))
+        .is_some_and(|o| o == std::cmp::Ordering::Greater));
+    assert!(scoped
+        .cmp(&(width(r"{\tiny x}") + width("x") + width("x")))
+        .is_some_and(|o| o == std::cmp::Ordering::Less));
+}

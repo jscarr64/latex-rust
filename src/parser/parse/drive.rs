@@ -294,6 +294,12 @@ enum Cmd {
         sub: Option<Box<MathNode>>,
         phase: u8,
     },
+    Size {
+        name: &'static str,
+        ratio: Dim,
+        stop: Stop,
+        phase: One,
+    },
     Sideset(Box<SidesetState>),
     Substack(Box<SubstackState>),
     Begin(Box<BeginState>),
@@ -1173,6 +1179,24 @@ fn step_cmd(
             OneOut::Step(step) => Ok(step),
             OneOut::Node(body) => Ok(Step::Done(MathNode::Adjust(kind.clone(), Box::new(body)))),
         },
+        Cmd::Size {
+            name,
+            ratio,
+            stop,
+            phase,
+        } => match *phase {
+            One::Need => {
+                *phase = One::Got;
+                Ok(Step::Call(Kind::list(*stop), true))
+            }
+            One::Got => Ok(Step::Done(MathNode::Adjust(
+                AdjustKind::Scale {
+                    name: (*name).to_string(),
+                    ratio: ratio.clone(),
+                },
+                Box::new(take_node(ready)?),
+            ))),
+        },
         Cmd::Classed { kind, phase } => match one_call(phase, ready, true, Kind::arg)? {
             OneOut::Step(step) => Ok(step),
             OneOut::Node(body) => Ok(Step::Done(MathNode::Classed(*kind, Box::new(body)))),
@@ -1714,6 +1738,7 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "underparen" => accent(AccentKind::Underparen),
         "overbracket" => accent(AccentKind::Overbracket),
         "underbracket" => accent(AccentKind::Underbracket),
+        "textcircled" => accent(AccentKind::Circled),
         "cancelto" => Ok(Classified::Cmd(Cmd::CancelTo {
             value: None,
             phase: Seq::First,
@@ -1738,8 +1763,40 @@ fn classify(parser: &mut super::Parser, name: &str) -> Result<Classified, ParseE
         "mathcal" => font(TextStyle::Cal),
         "mathfrak" => font(TextStyle::Frak),
         "mathscr" => font(TextStyle::Scr),
-        "boldsymbol" => font(TextStyle::Boldsymbol),
+        "boldsymbol" | "bm" => font(TextStyle::Boldsymbol),
         "pmb" => font(TextStyle::Pmb),
+        "bold" => font(TextStyle::Bf),
+        "Bbb" => font(TextStyle::Bb),
+        "mathbfit" => font(TextStyle::BfIt),
+        "mathsfit" => font(TextStyle::SfIt),
+        "mathbfsf" => font(TextStyle::BfSf),
+        "mathbffrak" => font(TextStyle::BfFrak),
+        "textnormal" | "textup" => Ok(Classified::Node(parser.parse_text(TextStyle::Rm)?)),
+        "textsl" => Ok(Classified::Node(parser.parse_text(TextStyle::Sl)?)),
+        "textsc" => Ok(Classified::Node(parser.parse_text(TextStyle::Sc)?)),
+        "emph" => Ok(Classified::Node(parser.parse_text(TextStyle::It)?)),
+        "ensuremath" => Ok(Classified::Cmd(Cmd::Tail { phase: One::Need })),
+        "tiny" | "scriptsize" | "footnotesize" | "small" | "normalsize" | "large" | "Large"
+        | "LARGE" | "huge" | "Huge" => {
+            let (name, ratio): (&'static str, Dim) = match name {
+                "tiny" => ("tiny", Dim::ratio(1, 2)),
+                "scriptsize" => ("scriptsize", Dim::ratio(7, 10)),
+                "footnotesize" => ("footnotesize", Dim::ratio(4, 5)),
+                "small" => ("small", Dim::ratio(9, 10)),
+                "normalsize" => ("normalsize", Dim::one()),
+                "large" => ("large", Dim::ratio(6, 5)),
+                "Large" => ("Large", Dim::ratio(36, 25)),
+                "LARGE" => ("LARGE", Dim::ratio(216, 125)),
+                "huge" => ("huge", Dim::ratio(1037, 500)),
+                _ => ("Huge", Dim::ratio(311, 125)),
+            };
+            Ok(Classified::Cmd(Cmd::Size {
+                name,
+                ratio,
+                stop: parser.stop,
+                phase: One::Need,
+            }))
+        }
         "xrightarrow" => start_xarrow(parser, "longrightarrow"),
         "xleftarrow" => start_xarrow(parser, "longleftarrow"),
         "xmapsto" => start_xarrow(parser, "longmapsto"),
