@@ -2,8 +2,9 @@
 
 **Current release:** 3.1.0 (2026-12-24)
 **This document:** describes 3.1.0 plus the unreleased coverage work on
-branch `vera/coverage` (2026-12-27). Entries marked *(unreleased)* are in
-that branch, not in the published crate. Nothing here is aspirational: a
+branch `vera/coverage` (2026-12-27), which ships as **4.0.0** (major
+bump ruled 2026-12-27; version not yet bumped in `Cargo.toml`). Entries
+marked *(unreleased)* are in that branch, not in the published crate. Nothing here is aspirational: a
 capability is listed only if it is in the code and covered by a gold or a
 test.
 **License:** MIT OR Apache-2.0
@@ -47,6 +48,11 @@ what is deliberately out of scope.
 - Delimiters `\left…\right` (extensible variants and assemblies),
   `\big…\Bigg` family, delimiter aliases `\lparen \rparen \lbrack \rbrack
   \lbrace \rbrace \arrowvert \Arrowvert \bracevert` *(unreleased)*
+- Dirac notation `\bra \ket \braket` (delimiters size to content) and
+  `\Bra \Ket \Braket` (fixed `\Big` size, braket-package semantics)
+  *(unreleased)*. A `|` inside `\braket{…|…}` is an ordinary atom and
+  does not stretch. Physics-package forms (`\ketbra`, `\dyad`, …) stay
+  honest `Err`
 - `\boxed` / `\fbox` (3pt `\fboxsep`, 0.4pt `\fboxrule`, trailing italic
   correction counted — `\boxed{x}` matches xelatex/STIX exactly),
   `\colorbox`, `\fcolorbox`, `\cancel` family, `\phantom` family,
@@ -88,10 +94,16 @@ what is deliberately out of scope.
   \mathbffrak`, `\textnormal \textup \textsl \textsc \emph`,
   `\ensuremath`, `\textcircled`, and the ten size switches
   (`\tiny` … `\Huge`) as group-scoped declarations
-- Known approximations: `\textsc` renders uppercase glyphs at 0.8 scale
-  (STIX Two Math lacks most small-cap letters); `\textsl` uses the italic
-  face (no Unicode slanted math alphabet). Both are documented behavior,
-  not silent glyph substitution elsewhere.
+- `\textsc` renders true small caps *(unreleased)*: designed `smcp`
+  glyphs from the bundled STIX Two Text Regular face (SIL OFL 1.1,
+  286 KB), capitals staying full capitals as in LaTeX. Glyph boxes carry
+  a `GlyphFace` tag so every renderer draws them from the text face;
+  all other glyphs stay on the math face. A character the text face
+  lacks is `Err(MissingGlyph)`, never a substituted glyph.
+- Known approximations, documented rather than silent: `\textsl` uses
+  the italic face (no Unicode slanted math alphabet, and STIX Two Text
+  has no oblique face); `\overgroup` and `\overparen` share the ⏜
+  glyph (likewise `\undergroup`/`\underparen`).
 
 ### Spacing
 
@@ -153,22 +165,27 @@ what is deliberately out of scope.
 ## 4. Round-trip
 
 `MathNode::to_latex` prints a canonical form that re-parses to the same
-tree (property-tested). Some aliases normalize spelling (`\bm` →
-`\boldsymbol`, `\thinspace` → `\,`, `\mathalpha` → `\mathord`, composite
-colon relations print expanded); the tree is stable, the source spelling
-is not always preserved.
+tree (property-tested). Alias spelling is **not** preserved — accepted
+behavior, ruled 2026-12-27: aliases normalize to the canonical name
+(`\bm` → `\boldsymbol`, `\thinspace` → `\,`, `\mathalpha` →
+`\mathord`, `\bra{x}` → `\left \langle x\right |`, composite colon
+relations print expanded). The tree is stable and printing is
+idempotent; only the source spelling changes, as after TeX expansion.
 
-## 5. API notes for the next release
+## 5. API notes for 4.0.0
 
-- `MathNode`, `FracStyle`, `ParseError` are `#[non_exhaustive]`; new
-  variants there are additive. `FracStyle` is no longer `Copy`
-  *(unreleased)* because `\genfrac` carries a `Dim` thickness.
-- `AccentKind`, `TextStyle`, `SpaceKind`, `MatrixStyle`, and `EnvRow` are
-  exhaustive public enums and the unreleased branch adds variants to all
-  five. That breaks downstream exhaustive matches at compile time, so the
-  next bump is a semver decision for the maintainer: major, or accept the
-  variant additions as minor. Marking them `#[non_exhaustive]` in the same
-  release would prevent a repeat.
+- The next release is **4.0.0** (major, ruled 2026-12-27). Breaking:
+  `FracStyle` is no longer `Copy` *(unreleased)* because `\genfrac`
+  carries a `Dim` thickness, and `AccentKind`, `TextStyle`, `SpaceKind`,
+  `MatrixStyle`, and `EnvRow` gained variants *(unreleased)*, which
+  breaks downstream exhaustive matches at compile time.
+- Those five enums are now `#[non_exhaustive]` *(unreleased)*, joining
+  `MathNode`, `FracStyle`, and `ParseError`, so future variant additions
+  are additive and this break does not repeat.
+- Additive *(unreleased)*: `GlyphFace` (which embedded face a glyph box
+  belongs to), `BoxContent::glyph_in_face`, the `face` field on the
+  non-exhaustive `BoxContent::Glyph` variant, `MathFont::stix_two_text`,
+  `MathFont::small_cap_glyph_id`, and the `STIX_TWO_TEXT_*` constants.
 
 ## 6. Out of scope — always `Err`, never a fake render
 
@@ -178,9 +195,9 @@ is not always preserved.
 - PDF output — separate crate if ever
 - HTML constructs (`\href`, `\url`, `\includegraphics`)
 - BibTeX, font substitution/fallback synthesis, right-to-left math
-- Package universes not yet ruled in: physics (incl. `\bra`/`\ket`),
-  siunitx, bussproofs, empheq, bboldx — maintainer decisions, not
-  silently half-built
+- Package universes not yet ruled in: physics (beyond the braket family
+  above), siunitx, bussproofs, empheq, bboldx — maintainer decisions,
+  not silently half-built
 
 ## 7. Renderers and dependencies
 
@@ -190,8 +207,9 @@ is not always preserved.
 | PNG | `png` | `tiny-skia` rasterization, DPI-aware |
 | egui | `egui` | TrueType outlines tessellated to `egui::Mesh` |
 
-Default build has no dependencies beyond std. Embedded font: STIX Two
-Math (OFL). MSRV: Rust 1.99.
+Default build has no dependencies beyond std. Embedded fonts: STIX Two
+Math (OFL), plus STIX Two Text Regular (OFL) for small caps
+*(unreleased)*. MSRV: Rust 1.99.
 
 ## 8. Gold standard
 

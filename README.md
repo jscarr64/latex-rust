@@ -188,6 +188,12 @@ script alternates, `SpaceAfterScript`, row math italic correction, AMSMath
 column spacing, display-integral side scripts, and the exact-rational and egui
 index overflow checks.
 
+`MathNode::to_latex` prints a canonical form that re-parses to the same
+tree. Alias spelling is not preserved: aliases print under their
+canonical name (`\bm` → `\boldsymbol`, `\thinspace` → `\,`). The tree
+is stable and printing is idempotent; only the source spelling
+normalizes, as after TeX expansion.
+
 Three rules were corrected on top of that work. A wide hat or tilde uses the
 smallest MATH variant that covers the nucleus. AMSMath rows use LaTeX's 12 pt
 `\baselineskip`, plus `\jot` in `aligned`. A radical degree is placed by the
