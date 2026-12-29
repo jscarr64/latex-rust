@@ -202,7 +202,10 @@ index overflow checks.
 tree. Alias spelling is not preserved: aliases print under their
 canonical name (`\bm` → `\boldsymbol`, `\thinspace` → `\,`). The tree
 is stable and printing is idempotent; only the source spelling
-normalizes, as after TeX expansion.
+normalizes, as after TeX expansion. Plain-TeX infix fractions
+(`\atop`, `\brace`, `\brack`, `\above`) print braced and infix
+(`{num \atop den}`), so the round trip holds nested in braced
+arguments too (fuzz-nightly catch, run 52560264059).
 
 Three rules were corrected on top of that work. A wide hat or tilde uses the
 smallest MATH variant that covers the nucleus. AMSMath rows use LaTeX's 12 pt
