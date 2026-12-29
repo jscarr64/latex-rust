@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `to_latex` printed the plain-TeX infix fractions prefix-style
+  (`\atop{num}{den}`, likewise `\brace`, `\brack`, `\above`), so a
+  reprint nested in a braced argument read back as an infix command
+  capturing everything before it in the group (fuzz-nightly run
+  52560264059). They now print braced and infix (`{num \atop den}`),
+  and the round trip holds in every position.
+
 ## [4.0.2] — 2026-12-27
 
 - Fixed quadratic macro expansion: the scanner copied the unconsumed

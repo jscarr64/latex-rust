@@ -1963,7 +1963,11 @@ impl MathNode {
     ///
     /// A [`MathNode::Fraction`] prints as the command in its [`FracStyle`].
     /// `\over` is stored as [`FracStyle::Frac`], so it prints as `\frac`;
-    /// `\choose` and `\binom` print as `\binom`.
+    /// `\choose` and `\binom` print as `\binom`. The plain-TeX infix
+    /// commands have no prefix form, so `\atop`, `\brace`, `\brack`, and
+    /// `\above` print braced and infix (`{a \atop b}`): a prefix print
+    /// inside a group would be read back as an infix command capturing
+    /// everything before it in that group.
     ///
     /// A [`MathNode::Color`] is its own group. A color nested in a row
     /// therefore does not swallow the nodes that follow it.
@@ -2509,10 +2513,47 @@ fn write_genfrac_args(out: &mut LatexBuf<'_>, thickness: &Option<Dim>, style: Op
     out.push('}');
 }
 
+/// A plain-TeX infix fraction (`{a \atop b}`, `{n \brace k}`,
+/// `{n \brack k}`, `{a \above 1pt b}`), always braced. These commands
+/// have no prefix form: printing `\atop{a}{b}` inside a group reads back
+/// as an infix `\atop` whose numerator is everything before it in the
+/// group and whose denominator is the two braced arguments (fuzz-nightly
+/// run 52560264059). The sides print bare inside the braces, an empty
+/// side as nothing, so the group rules convert the print straight back
+/// to the same tree.
+fn write_plain_frac<'a>(
+    out: &mut LatexBuf<'a>,
+    cmd: &str,
+    dim: Option<&Dim>,
+    num: &'a MathNode,
+    den: &'a MathNode,
+) {
+    out.push('{');
+    write_plain_frac_side(out, num);
+    write_cmd(out, cmd);
+    if let Some(dim) = dim {
+        out.push_str(&dim.to_tex_string());
+        // The dimension reader takes letters greedily; without the space
+        // a denominator starting with a letter merges into the unit.
+        out.push(' ');
+    }
+    write_plain_frac_side(out, den);
+    out.push('}');
+}
+
+fn write_plain_frac_side<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
+    match node {
+        MathNode::Row(items) if items.is_empty() => {}
+        MathNode::Row(items) => write_row_items(out, items),
+        _ => out.node(node),
+    }
+}
+
 fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
     match node {
         MathNode::Atom(c, _) => write_atom(out, *c),
         MathNode::Fraction(style, num, den) => match style {
+            FracStyle::Atop => write_plain_frac(out, "atop", None, num, den),
             FracStyle::Genfrac { thickness, style } => {
                 write_cmd(out, "genfrac");
                 out.push_str("{}{}");
@@ -2527,12 +2568,7 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
             }
         },
         MathNode::Above(dim, num, den) => {
-            write_cmd(out, "above");
-            out.push('{');
-            out.push_str(&dim.to_tex_string());
-            out.push('}');
-            write_arg(out, num);
-            write_arg(out, den);
+            write_plain_frac(out, "above", Some(dim), num, den);
         }
         MathNode::Radical(index, body) => {
             write_cmd(out, "sqrt");
@@ -2583,9 +2619,7 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
             ) = (open, close, body.as_ref())
             {
                 if open_name == "{" && close_name == "}" {
-                    write_cmd(out, "brace");
-                    write_arg(out, n);
-                    write_arg(out, d);
+                    write_plain_frac(out, "brace", None, n, d);
                 } else {
                     write_cmd(out, "left");
                     write_delim(out, open);
@@ -2599,9 +2633,7 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
                 MathNode::Fraction(FracStyle::Atop, n, d),
             ) = (open, close, body.as_ref())
             {
-                write_cmd(out, "brack");
-                write_arg(out, n);
-                write_arg(out, d);
+                write_plain_frac(out, "brack", None, n, d);
             } else if let MathNode::Fraction(FracStyle::Frac, n, d) = body.as_ref() {
                 write_cmd(out, "genfrac");
                 for delim in [open, close] {
