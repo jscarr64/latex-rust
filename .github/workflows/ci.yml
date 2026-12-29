@@ -8,7 +8,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           components: rustfmt, clippy
@@ -24,7 +24,7 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The lockfile and the audit use the same toolchain as the test job.
       # cargo-audit 0.22.2 reads the current advisory DB on rustc 1.99.
       - uses: dtolnay/rust-toolchain@1.99.0
@@ -38,7 +38,7 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
         with:
           components: rustfmt, clippy
@@ -48,7 +48,7 @@ jobs:
         run: cargo +nightly fuzz run parse -- -max_total_time=60
       - name: upload fuzz corpus and artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fuzz-ci-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
