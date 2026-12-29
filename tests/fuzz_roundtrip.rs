@@ -223,3 +223,43 @@ fn paren_lookahead_skips_text_bodies() {
         assert!(parse(input).is_err(), "{input:?} should be rejected");
     }
 }
+
+/// Fuzz-nightly run 52560264059: `\atop` printed prefix-style
+/// (`\atop{num}{den}`), so inside a braced argument the reprint read back
+/// as an infix `\atop` capturing everything before it in the group. The
+/// plain-TeX infix commands (`\atop`, `\brace`, `\brack`, `\above`) have
+/// no prefix form; they print braced and infix. The crash input minimized
+/// to an empty `\atop` nested in a `\choose` denominator group.
+#[test]
+fn plain_tex_infix_fractions_print_infix() {
+    for input in [
+        // the crash shape and its minimizations
+        "{\\text{}tit{\\atop{}}}",
+        "\\frac{a{\\atop}}{d}",
+        "\\frac{{\\atop}}{d}",
+        "\\frac{{b\\atop c}}{d}",
+        "\\frac{a{b\\atop c}}{d}",
+        // the other infix commands in the same position
+        "\\frac{{b\\brace c}}{d}",
+        "\\frac{{b\\brack c}}{d}",
+        "\\frac{{b\\above 1pt c}}{d}",
+        // empty sides, scripts, radicals, delimiters, cells
+        "{\\atop}",
+        "{a\\atop}",
+        "{\\atop b}",
+        "\\frac{{a\\atop}}{d}",
+        "\\frac{{\\atop b}}{d}",
+        "x^{a{b\\atop c}}",
+        "\\sqrt{{b\\atop c}}",
+        "\\left(a{b\\atop c}\\right)",
+        "\\begin{matrix}a{b\\atop c}&d\\end{matrix}",
+        // top-level and row positions that already round-tripped
+        "{a{b\\atop c}}",
+        "{x\\atop y}",
+        "{n\\brace k}",
+        "{n\\brack k}",
+        "{a\\above 0.5em b}",
+    ] {
+        round_trip(input);
+    }
+}
