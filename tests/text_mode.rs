@@ -115,6 +115,7 @@ const SEEDS: &[&str] = &[
     "roundtrip-dim-overflow",
     "roundtrip-dim-whole-edge",
     "roundtrip-perf-paren-row",
+    "roundtrip-textsc-digit",
 ];
 
 /// Every crash seed either round-trips (property b and c) or is rejected

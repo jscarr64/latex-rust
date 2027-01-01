@@ -73,6 +73,13 @@ fn styled_text_keeps_its_body() {
         "{\\rm\\text{}}",
         "{\\bf\\text{1 2}}",
         "\\mathbb{\\text{x y}}",
+        // Text-mode styles print their run directly; wrapping it in
+        // `\text{}` would reparse as a nested run (fuzz-nightly
+        // 2027-01-01, run 53164693151).
+        "\\textsc{2}",
+        "\\textsl{2}",
+        "\\textsc{a b}",
+        "\\textsc{\\textbf{b}2}",
     ] {
         round_trip(input);
     }

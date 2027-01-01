@@ -2728,7 +2728,7 @@ fn write_node<'a>(out: &mut LatexBuf<'a>, node: &'a MathNode) {
             write_arg(out, expr);
         }
         MathNode::Text(text, style) => {
-            if *style == TextStyle::Text
+            if matches!(style, TextStyle::Text | TextStyle::Sl | TextStyle::Sc)
                 || text
                     .as_str()
                     .is_some_and(|t| t.chars().all(|c| c.is_ascii_alphabetic()))
