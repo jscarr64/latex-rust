@@ -1,5 +1,23 @@
 # Changelog
 
+## [4.1.0] — 2027-01-01
+
+Minor bump ruled 2027-01-01. No breaking changes.
+
+### Fixed
+
+- `\textsc` / `\textsl` round trip for non-letter bodies: the printer
+  wrapped non-alphabetic text runs in `\text{}`, so `\textsc{2}` printed
+  as `\textsc {\text {2}}` and reparsed nested instead of flat,
+  breaking parse→print→parse identity (fuzz-nightly run 53164693151).
+  Sl/Sc runs now print directly, like Text. Regression cases and a
+  corpus seed added.
+
+### Changed
+
+- GitHub Actions bumped to v7 (checkout / upload-artifact) ahead of the
+  Node 20 runner retirement. CI only; no crate behavior change.
+
 ## [4.0.3] — 2026-12-29
 
 ### Fixed

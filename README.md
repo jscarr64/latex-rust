@@ -2,7 +2,11 @@
 
 Part of the Accumath project family — developed in conjunction with [Accumath](https://www.accumath.net), the pure-Rust, correct-by-construction math engine. This crate is open source; Accumath itself is a separate product. Learn more at [www.accumath.net](https://www.accumath.net).
 
-> **4.0.0 is a breaking release.** `AccentKind`, `TextStyle`, `SpaceKind`,
+> **4.1.0 is the current release** (2027-01-01). No breaking changes.
+> It fixes the `\textsc`/`\textsl` round trip for non-letter bodies
+> (`\textsc{2}`) caught by fuzz-nightly.
+>
+> **4.0.0 was a breaking release.** `AccentKind`, `TextStyle`, `SpaceKind`,
 > `MatrixStyle`, and `EnvRow` gained variants and are now
 > `#[non_exhaustive]` — exhaustive matches on them need a wildcard arm —
 > and `FracStyle` is no longer `Copy` (`\genfrac` carries a `Dim`
@@ -10,7 +14,7 @@ Part of the Accumath project family — developed in conjunction with [Accumath]
 > adds user macros, starred and additional environments, extensible
 > arrows/accents/layout commands, braket notation, true small caps via the
 > bundled STIX Two Text face, and exact binom/genfrac delimiter sizing.
-> 4.0.0 was published to crates.io on 2026-12-27; 4.0.3 (2026-12-29) is the current release. 4.0.3 fixes the plain-TeX infix fraction (`\atop`/`\brace`/`\brack`/`\above`) round trip caught by fuzz-nightly; 4.0.2 fixes quadratic macro expansion — parse time is linear in input size again.
+> 4.0.0 was published to crates.io on 2026-12-27; 4.0.3 (2026-12-29) fixes the plain-TeX infix fraction (`\atop`/`\brace`/`\brack`/`\above`) round trip caught by fuzz-nightly; 4.0.2 fixes quadratic macro expansion — parse time is linear in input size again.
 >
 > **3.0.0 was also a breaking release.** MSRV is Rust 1.99, `ttf-parser` is gone
 > (RUSTSEC-2026-0192), `MathNode` and `ParseError` are `non_exhaustive`,
@@ -67,7 +71,7 @@ Inventory: [capabilities](documents/CAPABILITIES.md). Patches: [CONTRIBUTING.md]
 
 ```toml
 [dependencies]
-latex-rust = "4.0"
+latex-rust = "4.1"
 ```
 
 ```rust
@@ -182,7 +186,7 @@ elements (and PNG/egui meshes when those features are on). The optional
 
 ## Notes
 
-4.0.3 is the current version (3.0.0 was published 2026-10-15; 3.0.1 changed metadata only; 3.0.2 lets spacing commands such as `\,` and `\quad` count as content, so `\underline{\quad}` and spaced matrix cells render; 3.0.3 adds the `gathered` environment, array rule spacing, and ink-safe SVG metrics, with TeX-checked rule dimensions; 3.1.0 corrects limits, x-arrows, `\vec`, `\boxed`/`\fbox`, compound-nucleus scripts, and fraction null-delimiter spacing against TeX; 4.0.0 adds user macros, starred and additional environments, extensible arrows/accents/layout commands, braket notation, true small caps via bundled STIX Two Text, exact binom/genfrac delimiter sizing, and marks five public enums `non_exhaustive`; 4.0.1 is a housekeeping cleanup (README/docs only, no behavior change) so the crates.io page carries the 4.0.0 breaking-release callout; 4.0.2 fixes quadratic macro expansion so parse time is linear in input size; 4.0.3 fixes the `\atop`/`\brace`/`\brack`/`\above` round trip caught by fuzz-nightly run 52560264059). Layout rules are the 2.1.x rules;
+4.1.0 is the current version (3.0.0 was published 2026-10-15; 3.0.1 changed metadata only; 3.0.2 lets spacing commands such as `\,` and `\quad` count as content, so `\underline{\quad}` and spaced matrix cells render; 3.0.3 adds the `gathered` environment, array rule spacing, and ink-safe SVG metrics, with TeX-checked rule dimensions; 3.1.0 corrects limits, x-arrows, `\vec`, `\boxed`/`\fbox`, compound-nucleus scripts, and fraction null-delimiter spacing against TeX; 4.0.0 adds user macros, starred and additional environments, extensible arrows/accents/layout commands, braket notation, true small caps via bundled STIX Two Text, exact binom/genfrac delimiter sizing, and marks five public enums `non_exhaustive`; 4.0.1 is a housekeeping cleanup (README/docs only, no behavior change) so the crates.io page carries the 4.0.0 breaking-release callout; 4.0.2 fixes quadratic macro expansion so parse time is linear in input size; 4.0.3 fixes the `\atop`/`\brace`/`\brack`/`\above` round trip caught by fuzz-nightly run 52560264059; 4.1.0 fixes the `\textsc`/`\textsl` non-letter round trip caught by fuzz-nightly run 53164693151, no breaking changes). Layout rules are the 2.1.x rules;
 some parse trees change (see CHANGELOG.md). Since 2.1.1, `TealBlue` uses the upstream dvipsnames CMYK value, and `data/dvipsnames.tsv` carries its LPPL
 notice. Mert Köklü (justmert) contributed the TeX-checked layout corrections in
 pull request 24 (3.1.0): non-big-operator limits, amsmath x-arrows,

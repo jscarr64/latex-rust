@@ -1,10 +1,7 @@
 # latex-rust — Capabilities
 
-**Current release:** 3.1.0 (2026-12-24)
-**This document:** describes 3.1.0 plus the unreleased coverage work on
-branch `vera/coverage` (2026-12-27), which ships as **4.0.0** (major
-bump ruled 2026-12-27; version not yet bumped in `Cargo.toml`). Entries
-marked *(unreleased)* are in that branch, not in the published crate. Nothing here is aspirational: a
+**Current release:** 4.1.0 (2027-01-01)
+**This document:** describes 4.1.0. Nothing here is aspirational: a
 capability is listed only if it is in the code and covered by a gold or a
 test.
 **License:** MIT OR Apache-2.0
@@ -27,54 +24,51 @@ contract: a wrong render is worse than an honest error.
 
 ## 2. Coverage, honestly stated
 
-Basis (2026-12-27): `data/symbols.tsv` holds 515 symbol rows *(unreleased;
-476 in 3.1.0)*, and the parser recognizes roughly 700 command names in
+Basis (2026-12-27): `data/symbols.tsv` holds 515 symbol rows **, and the parser recognizes roughly 700 command names in
 total. Coverage was diffed against the KaTeX support table and the MathJax
-4.1 command list; the Tier 1 gaps from that diff are what the unreleased
-branch closes. This is **not** full KaTeX/MathJax parity: package universes
+4.1 command list; the Tier 1 gaps from that diff were closed in 4.0.0. This is **not** full KaTeX/MathJax parity: package universes
 (physics, siunitx, bussproofs, empheq, …) are not implemented, and §6 lists
 what is deliberately out of scope.
 
 ### Structures
 
 - Fractions `\frac \dfrac \tfrac \cfrac`, infix `\over`; plain-TeX
-  `\atop`, `\brace`, `\brack`, `\above<dim>` *(unreleased)*
+  `\atop`, `\brace`, `\brack`, `\above<dim>`
 - `\binom \dbinom \tbinom \choose`, `\genfrac` with all six arguments —
   delimiters sized by TeX's `\delim1`/`\delim2` (σ20/σ21), thickness and
-  style honored, empty delimiter sides parse *(unreleased; in 3.1.0 binom
-  delimiters were content-sized and genfrac thickness/style were dropped)*
+  style honored, empty delimiter sides parse
 - Radicals `\sqrt`, `\sqrt[n]`; scripts, primes, `\limits`/`\nolimits`/
-  `\displaylimits` *(displaylimits unreleased)*
+  `\displaylimits`
 - Delimiters `\left…\right` (extensible variants and assemblies),
   `\big…\Bigg` family, delimiter aliases `\lparen \rparen \lbrack \rbrack
-  \lbrace \rbrace \arrowvert \Arrowvert \bracevert` *(unreleased)*
+  \lbrace \rbrace \arrowvert \Arrowvert \bracevert`
 - Dirac notation `\bra \ket \braket` (delimiters size to content) and
   `\Bra \Ket \Braket` (fixed `\Big` size, braket-package semantics)
-  *(unreleased)*. A `|` inside `\braket{…|…}` is an ordinary atom and
+ . A `|` inside `\braket{…|…}` is an ordinary atom and
   does not stretch. Physics-package forms (`\ketbra`, `\dyad`, …) stay
   honest `Err`
 - `\boxed` / `\fbox` (3pt `\fboxsep`, 0.4pt `\fboxrule`, trailing italic
   correction counted — `\boxed{x}` matches xelatex/STIX exactly),
   `\colorbox`, `\fcolorbox`, `\cancel` family, `\phantom` family,
-  `\smash[t/b]`, `\mathclap \clap \llap \rlap`, `\raisebox` *(unreleased)*
+  `\smash[t/b]`, `\mathclap \clap \llap \rlap`, `\raisebox`
 
 ### Symbols and operators
 
 - Greek (with variants), Hebrew, AMS operators/relations/arrows/misc,
   blackboard bold, calligraphic, fraktur, script alphabets
-- Extensible arrows: `\xrightarrow \xleftarrow` plus *(unreleased)*
+- Extensible arrows: `\xrightarrow \xleftarrow` plus
   `\xmapsto \xRightarrow \xLeftarrow \xleftrightarrow \xLeftrightarrow`,
   hook/twohead/harpoon forms, `\xlongequal`, all with optional `[under]`
   labels
 - Named operators (`\sin … \Pr \arg`), `\operatorname` and
-  `\operatorname*`/`\operatornamewithlimits` *(starred unreleased)*,
-  *(unreleased)* `\argmax \argmin \injlim \projlim \varlimsup \varliminf
+  `\operatorname*`/`\operatornamewithlimits`,
+  `\argmax \argmin \injlim \projlim \varlimsup \varliminf
   \hom \coker`
 - Mathtools colon relations (`\coloneqq`, `\eqqcolon`, `\dblcolon`, the
-  approx/sim/dash composites, …) *(unreleased)*
+  approx/sim/dash composites, …)
 - Atom-class wrappers `\mathop \mathbin \mathrel \mathord \mathopen
-  \mathclose \mathpunct \mathinner \mathalpha` *(unreleased)*;
-  `\prescript`, `\sideset` *(unreleased)*
+  \mathclose \mathpunct \mathinner \mathalpha` **;
+  `\prescript`, `\sideset`
 
 ### Accents
 
@@ -82,7 +76,7 @@ what is deliberately out of scope.
   \ddddot \mathring`, `\widehat \widetilde`, `\overline \underline`,
   `\overbrace \underbrace`, extensible over/under arrows,
   `\overset \underset \stackrel`
-- *(unreleased)* `\overgroup \undergroup \overparen \underparen
+- `\overgroup \undergroup \overparen \underparen
   \overbracket \underbracket \utilde \Overrightarrow`
 
 ### Text and fonts
@@ -90,11 +84,11 @@ what is deliberately out of scope.
 - `\text{}` with its own lexer (nested math, escapes; unknown commands in
   text are typed errors), `\mathrm \mathbf \mathit \mathsf \mathtt
   \mathbb \mathcal \mathfrak \mathscr`, `\boldsymbol`, `\pmb`
-- *(unreleased)* `\bm \bold \Bbb \mathbfit \mathsfit \mathbfsf
+- `\bm \bold \Bbb \mathbfit \mathsfit \mathbfsf
   \mathbffrak`, `\textnormal \textup \textsl \textsc \emph`,
   `\ensuremath`, `\textcircled`, and the ten size switches
   (`\tiny` … `\Huge`) as group-scoped declarations
-- `\textsc` renders true small caps *(unreleased)*: designed `smcp`
+- `\textsc` renders true small caps **: designed `smcp`
   glyphs from the bundled STIX Two Text Regular face (SIL OFL 1.1,
   286 KB), capitals staying full capitals as in LaTeX. Glyph boxes carry
   a `GlyphFace` tag so every renderer draws them from the text face;
@@ -109,7 +103,7 @@ what is deliberately out of scope.
 
 - TeX Appendix G inter-atom spacing; `\, \: \; \! \quad \qquad`,
   `\hspace`, `\phantom` family
-- *(unreleased)* `\thinspace \medspace \thickspace \enspace
+- `\thinspace \medspace \thickspace \enspace
   \nobreakspace`, `\kern \mkern \mskip \mspace`, `\vspace`, `\mathstrut`
 
 ### Environments
@@ -117,7 +111,7 @@ what is deliberately out of scope.
 - `matrix` family, `cases`, `array` (column specs, `\|`, `\hline`),
   `aligned`, `split`, `gather`, `align`, `equation`, `multline`,
   `substack`, `\intertext`, `\tag`/`\tag*`, `\label`/`\ref`, `\nonumber`
-- *(unreleased)* starred `align* equation* gather* multline* alignat*
+- starred `align* equation* gather* multline* alignat*
   eqnarray*` (unnumbered; explicit `\tag` still shows), `alignat`/
   `alignedat{n}`, `eqnarray`, `dcases`, `rcases`, `darray`, `smallmatrix`,
   `subarray`, `matrix*` family with `[r]/[l]/[c]`, array `\multicolumn`,
@@ -125,7 +119,7 @@ what is deliberately out of scope.
 - Not yet: optional position argument `aligned[t]` / `alignedat[t]{n}`
   (honest `Err`, pre-existing)
 
-### Macros *(unreleased)*
+### Macros
 
 - `\newcommand`, `\renewcommand`, `\providecommand`, `\def`, `\gdef`,
   `\global`/`\long` prefixes, `\let`, `\DeclareMathOperator` and its
@@ -174,15 +168,15 @@ idempotent; only the source spelling changes, as after TeX expansion.
 
 ## 5. API notes for 4.0.0
 
-- The next release is **4.0.0** (major, ruled 2026-12-27). Breaking:
-  `FracStyle` is no longer `Copy` *(unreleased)* because `\genfrac`
+- 4.0.0 was a major release (ruled 2026-12-27). Breaking:
+  `FracStyle` is no longer `Copy` because `\genfrac`
   carries a `Dim` thickness, and `AccentKind`, `TextStyle`, `SpaceKind`,
-  `MatrixStyle`, and `EnvRow` gained variants *(unreleased)*, which
+  `MatrixStyle`, and `EnvRow` gained variants **, which
   breaks downstream exhaustive matches at compile time.
-- Those five enums are now `#[non_exhaustive]` *(unreleased)*, joining
+- Those five enums are now `#[non_exhaustive]` **, joining
   `MathNode`, `FracStyle`, and `ParseError`, so future variant additions
   are additive and this break does not repeat.
-- Additive *(unreleased)*: `GlyphFace` (which embedded face a glyph box
+- Additive **: `GlyphFace` (which embedded face a glyph box
   belongs to), `BoxContent::glyph_in_face`, the `face` field on the
   non-exhaustive `BoxContent::Glyph` variant, `MathFont::stix_two_text`,
   `MathFont::small_cap_glyph_id`, and the `STIX_TWO_TEXT_*` constants.
@@ -209,7 +203,7 @@ idempotent; only the source spelling changes, as after TeX expansion.
 
 Default build has no dependencies beyond std. Embedded fonts: STIX Two
 Math (OFL), plus STIX Two Text Regular (OFL) for small caps
-*(unreleased)*. MSRV: Rust 1.99.
+**. MSRV: Rust 1.99.
 
 ## 8. Gold standard
 
